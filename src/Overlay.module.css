@@ -8,6 +8,7 @@ Please see LICENSE in the repository root for full details.
 .bg {
   position: fixed;
   inset: 0;
+  z-index: calc(var(--call-view-header-footer-layer, 2) + 1);
   background: rgba(3, 12, 27, 0.528);
 }
 
@@ -41,6 +42,7 @@ Please see LICENSE in the repository root for full details.
 
 .overlay {
   position: fixed;
+  z-index: calc(var(--call-view-header-footer-layer, 2) + 1);
 }
 
 .overlay.animate {
