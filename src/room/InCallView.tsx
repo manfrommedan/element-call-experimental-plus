@@ -15,6 +15,8 @@ import {
   type RTCSlot,
   constant,
 } from "@element-hq/matrixrtc-sdk";
+import { BlurIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
+import { IconButton, Tooltip } from "@vector-im/compound-web";
 import classNames from "classnames";
 import { type MatrixClient, type Room as MatrixRoom } from "matrix-js-sdk";
 import { logger as rootLogger } from "matrix-js-sdk/lib/logger";
@@ -47,6 +49,7 @@ import {
   type LowBandwidthIndicatorSnapshot,
 } from "../components/LowBandwidthIndicator.tsx";
 import { createLowBandwidthIndicatorViewModel } from "../components/LowBandwidthIndicatorViewModel.ts";
+import { VideoEffectsModal } from "../components/VideoEffectsModal.tsx";
 import { VoiceFooter } from "../components/VoiceFooter.tsx";
 import { Config } from "../config/Config";
 import { E2eeType } from "../e2ee/e2eeType";
@@ -809,13 +812,45 @@ export const InCallView: FC<InCallViewProps> = ({
     matrixRoom.roomId,
   );
 
-  useAppBarSecondaryButton(
-    <SettingsIconButton
-      key="settings"
-      onClick={() => setSettingsOpen(true)}
-      data-testid="settings-app-bar"
-    />,
+  const [effectsOpen, setEffectsOpen] = useState(false);
+  const cameraOptions = useBehavior(cameraMenuVm.options$);
+  const cameraBackgroundEffect = useBehavior(cameraMenuVm.backgroundEffect$);
+  const cameraBackgroundEffects = useBehavior(cameraMenuVm.backgroundEffects$);
+  const showAppBarEffectsButton =
+    showModals &&
+    videoEnabled &&
+    cameraOptions.length === 0 &&
+    cameraBackgroundEffects.length > 0;
+  const hasActiveVideoEffect =
+    faceLight ||
+    (cameraBackgroundEffect !== undefined && cameraBackgroundEffect !== "none");
+
+  const appBarSecondaryButtons = useMemo(
+    () => (
+      <>
+        {showAppBarEffectsButton && (
+          <Tooltip label={t("video_effects.button_label")}>
+            <IconButton
+              key="video-effects"
+              size="32px"
+              indicator={hasActiveVideoEffect ? "accent" : undefined}
+              onClick={() => setEffectsOpen(true)}
+              data-testid="video-effects-app-bar"
+            >
+              <BlurIcon aria-hidden />
+            </IconButton>
+          </Tooltip>
+        )}
+        <SettingsIconButton
+          key="settings"
+          onClick={() => setSettingsOpen(true)}
+          data-testid="settings-app-bar"
+        />
+      </>
+    ),
+    [showAppBarEffectsButton, hasActiveVideoEffect, setSettingsOpen, t],
   );
+  useAppBarSecondaryButton(appBarSecondaryButtons);
 
   const mediaConnections = useBehavior(vm.mediaConnections$);
   const localMember = useBehavior(vm.localMember$);
@@ -886,6 +921,11 @@ export const InCallView: FC<InCallViewProps> = ({
       )}
       {showModals && (
         <>
+          <VideoEffectsModal
+            open={effectsOpen}
+            onDismiss={(): void => setEffectsOpen(false)}
+            vm={cameraMenuVm}
+          />
           <RageshakeRequestModal {...rageshakeRequestModalProps} />
           <SettingsModal
             client={client}

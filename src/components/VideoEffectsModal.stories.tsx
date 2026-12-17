@@ -6,10 +6,14 @@ Please see LICENSE in the repository root for full details.
 */
 
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { type ReactNode, useEffect } from "react";
+import { BlurIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
+import { IconButton, Tooltip } from "@vector-im/compound-web";
+import { type ReactNode, useEffect, useMemo } from "react";
 import { BehaviorSubject } from "rxjs";
 import { fn } from "storybook/test";
 
+import { AppBar, useAppBarSecondaryButton, useAppBarTitle } from "../AppBar";
+import { SettingsIconButton } from "../button/Button";
 import { MediaDevicesContext } from "../MediaDevicesContext";
 import { ReactionsSenderContext } from "../reactions/useReactionsSender";
 import inCallStyles from "../room/InCallView.module.css";
@@ -94,17 +98,41 @@ interface PreviewProps {
   sheetOpen: boolean;
   selectedEffect: string;
   faceLight: boolean;
+  groupLandscape?: boolean;
 }
 
-function MobileVideoCallPreview({
+function MobileVideoCallInner({
   sheetOpen,
   selectedEffect,
   faceLight,
+  groupLandscape = false,
 }: PreviewProps): ReactNode {
   useEffect(() => {
     setFaceLight(faceLight);
     return (): void => setFaceLight(false);
   }, [faceLight]);
+
+  useAppBarTitle(groupLandscape ? "Team call (4)" : "Alice");
+  const hasActiveEffect = faceLight || selectedEffect !== "none";
+  const secondary = useMemo(
+    () => (
+      <>
+        <Tooltip label="Effects">
+          <IconButton
+            key="video-effects"
+            size="32px"
+            indicator={hasActiveEffect ? "accent" : undefined}
+            onClick={fn()}
+          >
+            <BlurIcon aria-hidden />
+          </IconButton>
+        </Tooltip>
+        <SettingsIconButton key="settings" onClick={fn()} />
+      </>
+    ),
+    [hasActiveEffect],
+  );
+  useAppBarSecondaryButton(secondary);
 
   const audioMenuVm = useStaticViewModel(mobileAudioMenu());
   const cameraMenuVm = useStaticViewModel(mobileCameraMenu(selectedEffect));
@@ -132,6 +160,125 @@ function MobileVideoCallPreview({
   });
 
   return (
+    <div
+      className={inCallStyles.inRoom}
+      style={{
+        flex: 1,
+        background:
+          "radial-gradient(circle at 50% 35%, #2a3342 0%, #141820 75%)",
+        overflow: "hidden",
+      }}
+    >
+      <div
+        style={{
+          flex: 1,
+          position: "relative",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          color: "#e6ebf2",
+          fontFamily: "var(--cpd-font-family-sans)",
+        }}
+      >
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: "10px",
+          }}
+        >
+          <div
+            style={{
+              width: "104px",
+              height: "104px",
+              borderRadius: "50%",
+              background: "linear-gradient(135deg, #3b82f6, #8b5cf6)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              fontSize: "40px",
+              fontWeight: 600,
+            }}
+          >
+            A
+          </div>
+          <div style={{ fontSize: "17px", fontWeight: 600 }}>Alice</div>
+          <div style={{ fontSize: "12px", opacity: 0.7 }}>
+            {selectedEffect === "blur"
+              ? "Background: Blur"
+              : selectedEffect.startsWith("image:")
+                ? "Background: Custom wallpaper"
+                : "Video call"}
+            {faceLight ? " · Face light ON" : ""}
+          </div>
+        </div>
+        {/* Simulated local PiP in portrait or participant strip in landscape */}
+        {groupLandscape ? (
+          <div
+            style={{
+              position: "absolute",
+              right: "12px",
+              top: "12px",
+              bottom: "12px",
+              width: "130px",
+              display: "flex",
+              flexDirection: "column",
+              gap: "8px",
+            }}
+          >
+            {["Bob", "Carol", "You"].map((name) => (
+              <div
+                key={name}
+                style={{
+                  flex: 1,
+                  borderRadius: "12px",
+                  background: "rgba(255,255,255,0.08)",
+                  border: "1px solid rgba(255,255,255,0.12)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  fontSize: "13px",
+                }}
+              >
+                {name}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div
+            style={{
+              position: "absolute",
+              right: "14px",
+              bottom: "12px",
+              width: "92px",
+              height: "126px",
+              borderRadius: "14px",
+              background: "rgba(255,255,255,0.1)",
+              border: "1px solid rgba(255,255,255,0.2)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              fontSize: "12px",
+            }}
+          >
+            Your PiP
+          </div>
+        )}
+      </div>
+      {faceLight && (
+        <div className={inCallStyles.faceLight} aria-hidden="true" />
+      )}
+      <CallFooter vm={footerVm} />
+      {sheetOpen && (
+        <VideoEffectsModal open onDismiss={fn()} vm={cameraMenuVm} />
+      )}
+    </div>
+  );
+}
+
+function MobileVideoCallPreview(props: PreviewProps): ReactNode {
+  return (
     <MediaDevicesContext value={mediaDevices}>
       <ReactionsSenderContext
         value={{
@@ -141,60 +288,17 @@ function MobileVideoCallPreview({
         }}
       >
         <div
-          className={inCallStyles.inRoom}
           style={{
-            width: "390px",
-            height: "844px",
-            margin: "0 auto",
-            background:
-              "radial-gradient(circle at 50% 35%, #2a3342 0%, #141820 75%)",
-            overflow: "hidden",
+            width: "100%",
+            height: "100vh",
+            display: "flex",
+            flexDirection: "column",
+            background: "#141820",
           }}
         >
-          <div
-            style={{
-              flex: 1,
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: "12px",
-              color: "#e6ebf2",
-              fontFamily: "var(--cpd-font-family-sans)",
-            }}
-          >
-            <div
-              style={{
-                width: "120px",
-                height: "120px",
-                borderRadius: "50%",
-                background: "linear-gradient(135deg, #3b82f6, #8b5cf6)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontSize: "44px",
-                fontWeight: 600,
-              }}
-            >
-              A
-            </div>
-            <div style={{ fontSize: "18px", fontWeight: 600 }}>Alice</div>
-            <div style={{ fontSize: "13px", opacity: 0.7 }}>
-              {selectedEffect === "blur"
-                ? "Background: Blur"
-                : selectedEffect.startsWith("image:")
-                  ? "Background: Custom wallpaper"
-                  : "Video call"}
-              {faceLight ? " · Face light ON" : ""}
-            </div>
-          </div>
-          {faceLight && (
-            <div className={inCallStyles.faceLight} aria-hidden="true" />
-          )}
-          <CallFooter vm={footerVm} />
-          {sheetOpen && (
-            <VideoEffectsModal open onDismiss={fn()} vm={cameraMenuVm} />
-          )}
+          <AppBar>
+            <MobileVideoCallInner {...props} />
+          </AppBar>
         </div>
       </ReactionsSenderContext>
     </MediaDevicesContext>
@@ -233,5 +337,14 @@ export const FaceLightActive: Story = {
     sheetOpen: false,
     selectedEffect: "image:arc",
     faceLight: true,
+  },
+};
+
+export const LandscapeGroupCall: Story = {
+  args: {
+    sheetOpen: false,
+    selectedEffect: "blur",
+    faceLight: false,
+    groupLandscape: true,
   },
 };

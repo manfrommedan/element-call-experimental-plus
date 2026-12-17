@@ -123,6 +123,9 @@
 .secondaryButton {
   grid-area: secondaryButton;
   justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: var(--cpd-space-1x);
 }
 
 .primaryButton,

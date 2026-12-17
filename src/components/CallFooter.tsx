@@ -164,16 +164,20 @@ export const CallFooter: FC<FooterProps> = ({
     />,
   );
 
+  // Shown only in landscape (max-height <= 450px) where AppBar hides itself and
+  // the toolbar has plenty of horizontal room; in portrait the button lives in
+  // the AppBar so the 5-button pill and PiP stay uncluttered.
   if (showMobileEffectsButton) {
     buttons.push(
       <Tooltip key="video_effects" label={t("video_effects.button_label")}>
         <CpdButton
+          className={styles.landscapeEffects}
           iconOnly
           size={buttonSize}
           kind={hasActiveVideoEffect ? "primary" : "secondary"}
           Icon={BlurIcon}
           onClick={() => setEffectsOpen(true)}
-          data-testid="incall_video_effects"
+          data-testid="incall_video_effects_landscape"
         />
       </Tooltip>,
     );

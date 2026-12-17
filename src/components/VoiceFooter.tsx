@@ -94,6 +94,9 @@ export const VoiceFooter: FC<Props> = ({
   const mediaDevices = useMediaDevices();
   const availableOutputs = useBehavior(mediaDevices.audioOutput.available$);
   const selectedOutput = useBehavior(mediaDevices.audioOutput.selected$);
+  const availableCameras = useBehavior(mediaDevices.videoInput.available$);
+  const earpieceMode = useBehavior(vm.earpieceMode$);
+  const audioOutputSwitcher = useBehavior(vm.audioOutputSwitcher$);
   const [pickerOpen, setPickerOpen] = useState(false);
 
   useOutgoingRingback(ringing, controlledAudioDevices);
@@ -107,6 +110,9 @@ export const VoiceFooter: FC<Props> = ({
   }, [videoEnabled, videoPending]);
   useEffect(() => {
     if (!videoPending) return undefined;
+    // Fire immediately once earpiece mode clears and toggleVideo becomes ready,
+    // then retry past the Android permission dialog race if needed.
+    if (!videoEnabled && toggleVideo) toggleVideo();
     const retryId = setInterval(() => {
       if (!videoEnabled && toggleVideo) toggleVideo();
     }, VIDEO_TOGGLE_RETRY_INTERVAL_MS);
@@ -120,6 +126,8 @@ export const VoiceFooter: FC<Props> = ({
     };
   }, [videoPending, videoEnabled, toggleVideo]);
   const videoActive = videoEnabled || videoPending;
+  const canSwitchToVideoFromEarpiece =
+    earpieceMode && audioOutputSwitcher !== null && availableCameras.size > 0;
 
   const outputs = useMemo(
     () =>
@@ -156,11 +164,27 @@ export const VoiceFooter: FC<Props> = ({
   }, [toggleAudio]);
 
   const onVideoClick = useCallback((): void => {
-    if (!toggleVideo) return;
-    haptic("tap");
-    if (!videoEnabled) setVideoPending(true);
-    toggleVideo();
-  }, [toggleVideo, videoEnabled]);
+    if (toggleVideo) {
+      haptic("tap");
+      if (!videoEnabled) setVideoPending(true);
+      toggleVideo();
+      return;
+    }
+    // MuteStates holds the camera off while audio is on the earpiece, and in
+    // phoneVoiceMode the EarpieceOverlay is hidden. Turning the camera on from
+    // an earpiece call therefore switches audio to speakerphone first and lets
+    // the pending effect enable video as soon as earpiece mode clears.
+    if (canSwitchToVideoFromEarpiece && audioOutputSwitcher) {
+      haptic("tap");
+      setVideoPending(true);
+      audioOutputSwitcher.switch();
+    }
+  }, [
+    toggleVideo,
+    videoEnabled,
+    canSwitchToVideoFromEarpiece,
+    audioOutputSwitcher,
+  ]);
 
   const onAudioOutputClick = useCallback((): void => {
     haptic("tap");
@@ -231,7 +255,7 @@ export const VoiceFooter: FC<Props> = ({
             size="lg"
             enabled={videoActive}
             onClick={onVideoClick}
-            disabled={toggleVideo === null}
+            disabled={toggleVideo === null && !canSwitchToVideoFromEarpiece}
           />
           <EndCallButton size="lg" onClick={onHangupClick} />
         </div>

@@ -197,6 +197,22 @@ Once we exceed 500 we hide the logo.
   }
 }
 
+/*
+ * In portrait (height > 450px) the mobile video effects button lives in the top
+ * AppBar next to Settings so the bottom pill stays at 5 buttons and never
+ * overlaps PiP or grid tiles. When rotated to landscape (height <= 450px) the
+ * AppBar hides and the wide toolbar shows this button instead.
+ */
+.landscapeEffects {
+  display: none;
+}
+
+@container element-call (max-height: 450px) and (min-width: 450px) {
+  .landscapeEffects {
+    display: inline-flex;
+  }
+}
+
 @container element-call (max-width: 370px) {
   .shareScreen {
     display: none;
