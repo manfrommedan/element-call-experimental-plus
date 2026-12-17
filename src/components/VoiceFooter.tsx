@@ -170,6 +170,11 @@ export const VoiceFooter: FC<Props> = ({
       toggleVideo();
       return;
     }
+    if (videoPending) {
+      haptic("tap");
+      setVideoPending(false);
+      return;
+    }
     if (toggleVideo) {
       haptic("tap");
       // The videoPending effect fires toggleVideo() once immediately and retries
@@ -189,6 +194,7 @@ export const VoiceFooter: FC<Props> = ({
   }, [
     toggleVideo,
     videoEnabled,
+    videoPending,
     canSwitchToVideoFromEarpiece,
     audioOutputSwitcher,
   ]);
