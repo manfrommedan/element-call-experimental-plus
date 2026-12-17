@@ -814,10 +814,14 @@ export const InCallView: FC<InCallViewProps> = ({
   const cameraOptions = useBehavior(cameraMenuVm.options$);
   const cameraBackgroundEffect = useBehavior(cameraMenuVm.backgroundEffect$);
   const cameraBackgroundEffects = useBehavior(cameraMenuVm.backgroundEffects$);
+  const selectCameraBackgroundEffect = useBehavior(
+    cameraMenuVm.selectBackgroundEffect$,
+  );
   const showAppBarEffectsButton =
     showModals &&
     videoEnabled &&
     cameraOptions.length === 0 &&
+    selectCameraBackgroundEffect !== undefined &&
     cameraBackgroundEffects.length > 0;
   useEffect(() => {
     if (!showAppBarEffectsButton) setEffectsOpen(false);

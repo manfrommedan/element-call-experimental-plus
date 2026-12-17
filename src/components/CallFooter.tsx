@@ -143,6 +143,9 @@ export const CallFooter: FC<FooterProps> = ({
   const cameraOptions = useBehavior(cameraMenuVm.options$);
   const cameraBackgroundEffect = useBehavior(cameraMenuVm.backgroundEffect$);
   const cameraBackgroundEffects = useBehavior(cameraMenuVm.backgroundEffects$);
+  const selectCameraBackgroundEffect = useBehavior(
+    cameraMenuVm.selectBackgroundEffect$,
+  );
   const faceLight = useBehavior(faceLightVm?.faceLight$ ?? constant(false));
   const [effectsOpen, setEffectsOpen] = useState(false);
 
@@ -150,6 +153,7 @@ export const CallFooter: FC<FooterProps> = ({
     showModals &&
     cameraOptions.length === 0 &&
     cameraEnabled &&
+    selectCameraBackgroundEffect !== undefined &&
     cameraBackgroundEffects.length > 0;
   useEffect(() => {
     if (!showMobileEffectsButton) setEffectsOpen(false);

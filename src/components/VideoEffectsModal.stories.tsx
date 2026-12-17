@@ -98,6 +98,7 @@ interface PreviewProps {
   selectedEffect: string;
   faceLight: boolean;
   groupLandscape?: boolean;
+  effectsAvailable?: boolean;
 }
 
 function MobileVideoCallInner({
@@ -105,6 +106,7 @@ function MobileVideoCallInner({
   selectedEffect,
   faceLight,
   groupLandscape = false,
+  effectsAvailable = true,
 }: PreviewProps): ReactNode {
   const faceLightVm = useMemo(() => {
     const faceLight$ = new BehaviorSubject(false);
@@ -122,25 +124,31 @@ function MobileVideoCallInner({
   const secondary = useMemo(
     () => (
       <>
-        <Tooltip label="Effects">
-          <IconButton
-            key="video-effects"
-            size="32px"
-            indicator={hasActiveEffect ? "accent" : undefined}
-            onClick={fn()}
-          >
-            <BlurIcon aria-hidden />
-          </IconButton>
-        </Tooltip>
+        {effectsAvailable && (
+          <Tooltip label="Effects">
+            <IconButton
+              key="video-effects"
+              size="32px"
+              indicator={hasActiveEffect ? "accent" : undefined}
+              onClick={fn()}
+            >
+              <BlurIcon aria-hidden />
+            </IconButton>
+          </Tooltip>
+        )}
         <SettingsIconButton key="settings" onClick={fn()} />
       </>
     ),
-    [hasActiveEffect],
+    [hasActiveEffect, effectsAvailable],
   );
   useAppBarSecondaryButton(secondary);
 
   const audioMenuVm = useStaticViewModel(mobileAudioMenu());
-  const cameraMenuVm = useStaticViewModel(mobileCameraMenu(selectedEffect));
+  const cameraMenuSnapshot = mobileCameraMenu(selectedEffect);
+  cameraMenuSnapshot.selectBackgroundEffect = effectsAvailable
+    ? fn()
+    : undefined;
+  const cameraMenuVm = useStaticViewModel(cameraMenuSnapshot);
   const footerVm = useStaticViewModel({
     audioMenuVm,
     cameraMenuVm,
@@ -353,6 +361,19 @@ export const FaceLightActive: Story = {
     sheetOpen: false,
     selectedEffect: "image:arc",
     faceLight: true,
+  },
+};
+
+export const EffectsUnavailableOnMobile: Story = {
+  args: {
+    sheetOpen: false,
+    selectedEffect: "none",
+    faceLight: false,
+    effectsAvailable: false,
+  },
+  globals: { viewport: { value: "mobile2", isRotated: false } },
+  play: async ({ canvas }): Promise<void> => {
+    await expect(canvas.queryByRole("button", { name: "Effects" })).toBeNull();
   },
 };
 
