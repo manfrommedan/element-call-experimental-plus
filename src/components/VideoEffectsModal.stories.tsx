@@ -10,14 +10,13 @@ import { BlurIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
 import { IconButton, Tooltip } from "@vector-im/compound-web";
 import { type ReactNode, useEffect, useMemo } from "react";
 import { BehaviorSubject } from "rxjs";
-import { fn } from "storybook/test";
+import { expect, fn } from "storybook/test";
 
 import { AppBar, useAppBarSecondaryButton, useAppBarTitle } from "../AppBar";
 import { SettingsIconButton } from "../button/Button";
 import { MediaDevicesContext } from "../MediaDevicesContext";
 import { ReactionsSenderContext } from "../reactions/useReactionsSender";
 import inCallStyles from "../room/InCallView.module.css";
-import { setFaceLight } from "../state/FaceLight";
 import { MediaDevices } from "../state/MediaDevices";
 import { globalScope } from "../state/ObservableScope";
 import { useStaticViewModel } from "../state/ViewModel";
@@ -107,10 +106,16 @@ function MobileVideoCallInner({
   faceLight,
   groupLandscape = false,
 }: PreviewProps): ReactNode {
+  const faceLightVm = useMemo(() => {
+    const faceLight$ = new BehaviorSubject(false);
+    return {
+      faceLight$,
+      setFaceLight: (enabled: boolean): void => faceLight$.next(enabled),
+    };
+  }, []);
   useEffect(() => {
-    setFaceLight(faceLight);
-    return (): void => setFaceLight(false);
-  }, [faceLight]);
+    faceLightVm.setFaceLight(faceLight);
+  }, [faceLight, faceLightVm]);
 
   useAppBarTitle(groupLandscape ? "Team call (4)" : "Alice");
   const hasActiveEffect = faceLight || selectedEffect !== "none";
@@ -269,9 +274,14 @@ function MobileVideoCallInner({
       {faceLight && (
         <div className={inCallStyles.faceLight} aria-hidden="true" />
       )}
-      <CallFooter vm={footerVm} />
+      <CallFooter vm={footerVm} faceLightVm={faceLightVm} />
       {sheetOpen && (
-        <VideoEffectsModal open onDismiss={fn()} vm={cameraMenuVm} />
+        <VideoEffectsModal
+          open
+          onDismiss={fn()}
+          vm={cameraMenuVm}
+          faceLightVm={faceLightVm}
+        />
       )}
     </div>
   );
@@ -289,10 +299,12 @@ function MobileVideoCallPreview(props: PreviewProps): ReactNode {
       >
         <div
           style={{
-            width: "100%",
-            height: "100vh",
+            width: props.groupLandscape ? "800px" : "100%",
+            height: props.groupLandscape ? "400px" : "100vh",
             display: "flex",
             flexDirection: "column",
+            containerName: "element-call",
+            containerType: "size",
             background: "#141820",
           }}
         >
@@ -322,6 +334,10 @@ export const MobileCallWithEffectsButton: Story = {
     selectedEffect: "none",
     faceLight: false,
   },
+  globals: { viewport: { value: "mobile2", isRotated: false } },
+  play: async ({ canvas }): Promise<void> => {
+    await expect(canvas.getByRole("button", { name: "Effects" })).toBeVisible();
+  },
 };
 
 export const EffectsSheetOpen: Story = {
@@ -346,5 +362,11 @@ export const LandscapeGroupCall: Story = {
     selectedEffect: "blur",
     faceLight: false,
     groupLandscape: true,
+  },
+  globals: { viewport: { value: "mobile2", isRotated: true } },
+  play: async ({ canvas }): Promise<void> => {
+    await expect(
+      canvas.getByTestId("incall_video_effects_landscape"),
+    ).toBeVisible();
   },
 };

@@ -8,15 +8,20 @@ Please see LICENSE in the repository root for full details.
 import { BehaviorSubject } from "rxjs";
 
 import { type Behavior } from "./Behavior";
+import { type ObservableScope } from "./ObservableScope";
 
-const faceLightSubject$ = new BehaviorSubject<boolean>(false);
+export interface FaceLightViewModel {
+  /** Whether the screen-edge fill light is enabled for this call. */
+  faceLight$: Behavior<boolean>;
+  setFaceLight: (enabled: boolean) => void;
+}
 
-/**
- * Whether the screen-edge face fill light overlay is enabled for the active
- * video call. Scoped to the current call session (reset on call leave).
- */
-export const faceLight$: Behavior<boolean> = faceLightSubject$;
-
-export function setFaceLight(enabled: boolean): void {
-  if (faceLightSubject$.value !== enabled) faceLightSubject$.next(enabled);
+export function createFaceLightViewModel(
+  scope: ObservableScope,
+): FaceLightViewModel {
+  const faceLight$ = new BehaviorSubject(false);
+  return {
+    faceLight$: scope.behavior(faceLight$),
+    setFaceLight: (enabled: boolean): void => faceLight$.next(enabled),
+  };
 }

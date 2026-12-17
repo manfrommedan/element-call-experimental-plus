@@ -25,13 +25,14 @@ import {
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { BehaviorSubject } from "rxjs";
 
 import { Modal } from "../Modal";
 import {
   backgroundEffect as backgroundEffectSetting,
   useSetting,
 } from "../settings/settings";
-import { faceLight$, setFaceLight } from "../state/FaceLight";
+import { type FaceLightViewModel } from "../state/FaceLight";
 import {
   parseEffect,
   serializeEffect,
@@ -64,6 +65,7 @@ interface PanelProps {
   onAddImage: ((file: File) => void) | undefined;
   onRemoveEffect: ((id: string) => void) | undefined;
   showFaceLight?: boolean;
+  faceLightVm?: FaceLightViewModel;
 }
 
 const VideoEffectsControls: FC<PanelProps> = ({
@@ -77,11 +79,13 @@ const VideoEffectsControls: FC<PanelProps> = ({
   onAddImage,
   onRemoveEffect,
   showFaceLight = true,
+  faceLightVm,
 }) => {
   const { t } = useTranslation();
   const noticeId = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const faceLight = useBehavior(faceLight$);
+  const [localFaceLight$] = useState(() => new BehaviorSubject(false));
+  const faceLight = useBehavior(faceLightVm?.faceLight$ ?? localFaceLight$);
 
   const onFileChange = useCallback(
     (e: ChangeEvent<HTMLInputElement>): void => {
@@ -112,6 +116,7 @@ const VideoEffectsControls: FC<PanelProps> = ({
           addLabel={t("action.add_background_image")}
           onRemove={onRemoveEffect}
           removeLabel={t("action.remove")}
+          presentation="dialog"
         />
         <input
           ref={fileInputRef}
@@ -144,7 +149,10 @@ const VideoEffectsControls: FC<PanelProps> = ({
               control={
                 <CheckboxControl
                   checked={faceLight}
-                  onChange={(e): void => setFaceLight(e.target.checked)}
+                  onChange={(e): void => {
+                    if (faceLightVm) faceLightVm.setFaceLight(e.target.checked);
+                    else localFaceLight$.next(e.target.checked);
+                  }}
                 />
               }
             >
@@ -161,6 +169,7 @@ interface ModalProps {
   open: boolean;
   onDismiss: () => void;
   vm: MediaMenuViewModel;
+  faceLightVm?: FaceLightViewModel;
 }
 
 /**
@@ -168,7 +177,12 @@ interface ModalProps {
  * background blur, built-in and custom uploaded virtual backgrounds, and the
  * screen-edge face fill light during a video call.
  */
-export const VideoEffectsModal: FC<ModalProps> = ({ open, onDismiss, vm }) => {
+export const VideoEffectsModal: FC<ModalProps> = ({
+  open,
+  onDismiss,
+  vm,
+  faceLightVm,
+}) => {
   const { t } = useTranslation();
   const backgroundEffect = useBehavior(vm.backgroundEffect$);
   const backgroundEffects = useBehavior(vm.backgroundEffects$);
@@ -232,6 +246,7 @@ export const VideoEffectsModal: FC<ModalProps> = ({ open, onDismiss, vm }) => {
           onDismissRefusal={refusal?.dismiss}
           onAddImage={addBackgroundImage}
           onRemoveEffect={removeBackgroundEffect}
+          faceLightVm={faceLightVm}
         />
       </div>
     </Modal>
@@ -242,7 +257,9 @@ export const VideoEffectsModal: FC<ModalProps> = ({ open, onDismiss, vm }) => {
  * Self-contained section for Settings -> Video so users can manage custom
  * backgrounds and face light both in the lobby and during a call.
  */
-export const VideoEffectsSettingsSection: FC = () => {
+export const VideoEffectsSettingsSection: FC<{
+  faceLightVm?: FaceLightViewModel;
+}> = ({ faceLightVm }) => {
   const { t } = useTranslation();
   const { supported, wait } = useBackgroundEffects();
   const [rawEffect, setRawEffect] = useSetting(backgroundEffectSetting);
@@ -338,6 +355,7 @@ export const VideoEffectsSettingsSection: FC = () => {
       onDismissRefusal={() => setRefusal(undefined)}
       onAddImage={onAddImage}
       onRemoveEffect={onRemoveEffect}
+      faceLightVm={faceLightVm}
     />
   );
 };

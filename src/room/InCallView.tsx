@@ -110,7 +110,6 @@ import {
   createCallViewModel$,
   initialPublishRequests,
 } from "../state/CallViewModel/CallViewModel.ts";
-import { faceLight$, setFaceLight } from "../state/FaceLight.ts";
 import { type Layout } from "../state/layout-types.ts";
 import { muteAllAudio$ } from "../state/MuteAllAudioModel.ts";
 import { type MuteStates } from "../state/MuteStates";
@@ -455,8 +454,7 @@ export const InCallView: FC<InCallViewProps> = ({
 
   const phoneVoiceMode = useBehavior(vm.phoneVoiceMode$);
   const videoEnabled = useBehavior(muteStates.video.enabled$);
-  const faceLight = useBehavior(faceLight$);
-  useEffect(() => (): void => setFaceLight(false), []);
+  const faceLight = useBehavior(vm.faceLight.faceLight$);
   const ringingVm = useBehavior(vm.ringingVm$);
   const remoteMembers = useBehavior(vm.remoteMembers$);
   const participantCount = useBehavior(vm.participantCount$);
@@ -920,6 +918,7 @@ export const InCallView: FC<InCallViewProps> = ({
           ref={footerRef}
           cameraButtonRef={cameraButtonRef}
           vm={footerVm}
+          faceLightVm={vm.faceLight}
         />
       )}
       {showModals && (
@@ -928,6 +927,7 @@ export const InCallView: FC<InCallViewProps> = ({
             open={effectsOpen}
             onDismiss={(): void => setEffectsOpen(false)}
             vm={cameraMenuVm}
+            faceLightVm={vm.faceLight}
           />
           <RageshakeRequestModal {...rageshakeRequestModalProps} />
           <SettingsModal
@@ -938,6 +938,7 @@ export const InCallView: FC<InCallViewProps> = ({
             tab={settingsTab}
             onTabChange={setSettingsTab}
             developerSettingsVm={developerSettingsVm}
+            faceLightVm={vm.faceLight}
             mediaConnections={mediaConnections.map((connection) => ({
               connection,
               local: connection === localConnection,

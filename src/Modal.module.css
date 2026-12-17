@@ -5,6 +5,11 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
+.backdrop,
+.modal {
+  z-index: calc(var(--call-view-header-footer-layer, 2) + 1);
+}
+
 .modal {
   --inset-inline: 520px;
   display: flex;

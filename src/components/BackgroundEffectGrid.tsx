@@ -48,6 +48,7 @@ interface Props {
   /** Removes a removable one, unless it is the selected one. Omit to offer none. */
   onRemove?: (id: string) => void;
   removeLabel?: string;
+  presentation?: "menu" | "dialog";
 }
 
 /**
@@ -65,6 +66,7 @@ export const BackgroundEffectGrid: FC<Props> = ({
   addLabel,
   onRemove,
   removeLabel,
+  presentation = "menu",
 }) => {
   const { t } = useTranslation();
   const choose = (id: string): void => {
@@ -103,32 +105,49 @@ export const BackgroundEffectGrid: FC<Props> = ({
         settling={checked && settling}
       />
     );
-    const tile = (
-      <MenuItem
-        key={effect.id}
-        role="menuitemradio"
-        aria-checked={checked}
-        aria-busy={checked && settling}
-        disabled={disabled}
-        data-disabled={disabled ? "" : undefined}
-        label={null}
-        className={styles.tile}
-        // Without a handler it isn't one of the menu's items, so the keyboard
-        // passes over it.
-        onSelect={
-          disabled
-            ? null
-            : (e): void => {
-                // Kept open, so the user sees what they chose take effect.
-                e.preventDefault();
-                choose(effect.id);
-              }
-        }
-        {...removeProps}
-      >
-        {content}
-      </MenuItem>
-    );
+    const tile =
+      presentation === "dialog" ? (
+        <button
+          key={effect.id}
+          type="button"
+          role="radio"
+          aria-checked={checked}
+          aria-busy={checked && settling}
+          disabled={disabled}
+          data-disabled={disabled ? "" : undefined}
+          className={styles.tile}
+          onClick={(): void => choose(effect.id)}
+          onKeyDown={onDialogKeyDown}
+          {...removeProps}
+        >
+          {content}
+        </button>
+      ) : (
+        <MenuItem
+          key={effect.id}
+          role="menuitemradio"
+          aria-checked={checked}
+          aria-busy={checked && settling}
+          disabled={disabled}
+          data-disabled={disabled ? "" : undefined}
+          label={null}
+          className={styles.tile}
+          // Without a handler it isn't one of the menu's items, so the keyboard
+          // passes over it.
+          onSelect={
+            disabled
+              ? null
+              : (e): void => {
+                  // Kept open, so the user sees what they chose take effect.
+                  e.preventDefault();
+                  choose(effect.id);
+                }
+          }
+          {...removeProps}
+        >
+          {content}
+        </MenuItem>
+      );
     if (remove === undefined) return tile;
     // Beside the item, not in it: inside, the item takes the press first and
     // the tile is chosen instead.
@@ -156,7 +175,11 @@ export const BackgroundEffectGrid: FC<Props> = ({
     </>
   );
   const addTile =
-    onAdd === undefined ? null : (
+    onAdd === undefined ? null : presentation === "dialog" ? (
+      <button type="button" className={styles.tile} onClick={onAdd}>
+        {addContent}
+      </button>
+    ) : (
       <MenuItem
         label={null}
         className={styles.tile}
@@ -169,9 +192,31 @@ export const BackgroundEffectGrid: FC<Props> = ({
       </MenuItem>
     );
 
+  function onDialogKeyDown(e: KeyboardEvent<HTMLButtonElement>): void {
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key))
+      return;
+    const grid = e.currentTarget.closest('[role="radiogroup"]');
+    const radios = Array.from(
+      grid?.querySelectorAll<HTMLButtonElement>(
+        '[role="radio"]:not(:disabled)',
+      ) ?? [],
+    );
+    const current = radios.indexOf(e.target as HTMLButtonElement);
+    if (current === -1) return;
+    e.preventDefault();
+    const delta = e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 1;
+    const next = radios[(current + delta + radios.length) % radios.length];
+    next.focus();
+    next.click();
+  }
+
   return (
     // A group of its own, as the section's can't carry the description.
-    <div role="group" aria-describedby={describedBy} className={styles.grid}>
+    <div
+      role={presentation === "dialog" ? "radiogroup" : "group"}
+      aria-describedby={describedBy}
+      className={styles.grid}
+    >
       {tiles}
       {addTile}
     </div>

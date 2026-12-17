@@ -23,6 +23,7 @@ import { useHostBridge } from "../HostBridge";
 import { useMediaDevices } from "../MediaDevicesContext";
 import { Modal } from "../Modal";
 import { Slider } from "../Slider";
+import { type FaceLightViewModel } from "../state/FaceLight";
 import { iosDeviceMenu$ } from "../state/MediaDevices";
 import { type ViewModel } from "../state/ViewModel.ts";
 import { type Tab, TabContainer } from "../tabs/Tabs";
@@ -94,6 +95,7 @@ interface Props {
    * Low bandwidth mode switch in the video tab.
    */
   developerSettingsVm?: ViewModel<DeveloperSettingsSnapshot>;
+  faceLightVm?: FaceLightViewModel;
 }
 
 export const defaultSettingsTab: SettingsTab = "audio";
@@ -107,6 +109,7 @@ export const SettingsModal: FC<Props> = ({
   roomId,
   mediaConnections,
   developerSettingsVm = outOfCallDeveloperSettingsTabViewModel,
+  faceLightVm,
 }) => {
   const { t } = useTranslation();
 
@@ -243,7 +246,7 @@ export const SettingsModal: FC<Props> = ({
         </Form>
         <Separator />
         <BlurCheckbox />
-        <VideoEffectsSettingsSection />
+        <VideoEffectsSettingsSection faceLightVm={faceLightVm} />
         <LowBandwidthModeSwitch vm={developerSettingsVm} />
       </>
     ),

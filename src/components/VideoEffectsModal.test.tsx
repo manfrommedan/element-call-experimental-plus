@@ -8,9 +8,9 @@ Please see LICENSE in the repository root for full details.
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "@vector-im/compound-web";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { BehaviorSubject } from "rxjs";
+import { describe, expect, it, vi } from "vitest";
 
-import { faceLight$, setFaceLight } from "../state/FaceLight";
 import { createStaticViewModel } from "../state/ViewModel";
 import { type MediaMenuSnapshot } from "./MediaMenuViewModel";
 import { VideoEffectsModal } from "./VideoEffectsModal";
@@ -52,10 +52,6 @@ function makeCameraMenuVm(
 }
 
 describe("VideoEffectsModal", () => {
-  afterEach(() => {
-    setFaceLight(false);
-  });
-
   it("lets the user pick blur, upload a custom background image, and toggle face light", async () => {
     const user = userEvent.setup();
     const selectBackgroundEffect = vi.fn();
@@ -65,13 +61,23 @@ describe("VideoEffectsModal", () => {
       addBackgroundImage,
     });
 
+    const faceLight$ = new BehaviorSubject(false);
+    const faceLightVm = {
+      faceLight$,
+      setFaceLight: (enabled: boolean): void => faceLight$.next(enabled),
+    };
     render(
       <TooltipProvider>
-        <VideoEffectsModal open onDismiss={vi.fn()} vm={vm} />
+        <VideoEffectsModal
+          open
+          onDismiss={vi.fn()}
+          vm={vm}
+          faceLightVm={faceLightVm}
+        />
       </TooltipProvider>,
     );
 
-    await user.click(screen.getByRole("menuitemradio", { name: "Blur" }));
+    await user.click(screen.getByRole("radio", { name: "Blur" }));
     expect(selectBackgroundEffect).toHaveBeenCalledWith("blur");
 
     const file = new File(["img"], "asylum.jpg", { type: "image/jpeg" });

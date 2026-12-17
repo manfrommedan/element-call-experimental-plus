@@ -174,6 +174,7 @@ describe("MuteState", () => {
 
     second.resolve(false);
     await flushPromises();
+    expect(muteState.enabled$.value).toBe(false);
     expect(syncingValues).toContain(true);
     expect(syncingValues.at(-1)).toBe(false);
   });

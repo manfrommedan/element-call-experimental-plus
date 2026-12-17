@@ -29,8 +29,8 @@ import {
 import LogoMark from "../icons/LogoMark.svg?react";
 import LogoType from "../icons/LogoType.svg?react";
 import { LayoutSwitch } from "../room/LayoutSwitch";
-import { type Behavior } from "../state/Behavior";
-import { faceLight$ } from "../state/FaceLight";
+import { type Behavior, constant } from "../state/Behavior";
+import { type FaceLightViewModel } from "../state/FaceLight";
 import { type LayoutSwitchViewModel } from "../state/LayoutSwitchViewModel";
 import { type ViewModel } from "../state/ViewModel";
 import { useBehavior } from "../useBehavior";
@@ -108,6 +108,7 @@ export interface FooterProps {
   cameraButtonRef?: Ref<HTMLButtonElement>;
   children?: JSX.Element | JSX.Element[] | false;
   vm: ViewModel<FooterSnapshot>;
+  faceLightVm?: FaceLightViewModel;
 }
 
 export const CallFooter: FC<FooterProps> = ({
@@ -116,6 +117,7 @@ export const CallFooter: FC<FooterProps> = ({
   cameraButtonRef,
   children,
   vm,
+  faceLightVm,
 }) => {
   const { t } = useTranslation();
   const asOverlay = useBehavior(vm.asOverlay$);
@@ -141,7 +143,7 @@ export const CallFooter: FC<FooterProps> = ({
   const cameraOptions = useBehavior(cameraMenuVm.options$);
   const cameraBackgroundEffect = useBehavior(cameraMenuVm.backgroundEffect$);
   const cameraBackgroundEffects = useBehavior(cameraMenuVm.backgroundEffects$);
-  const faceLight = useBehavior(faceLight$);
+  const faceLight = useBehavior(faceLightVm?.faceLight$ ?? constant(false));
   const [effectsOpen, setEffectsOpen] = useState(false);
 
   const showMobileEffectsButton =
@@ -315,6 +317,7 @@ export const CallFooter: FC<FooterProps> = ({
           open={effectsOpen}
           onDismiss={() => setEffectsOpen(false)}
           vm={cameraMenuVm}
+          faceLightVm={faceLightVm}
         />
       )}
     </div>

@@ -78,6 +78,7 @@ export const VoiceFooter: FC<Props> = ({
   const audioEnabled = useBehavior(muteStates.audio.enabled$);
   const toggleAudio = useBehavior(muteStates.audio.toggle$);
   const videoEnabled = useBehavior(muteStates.video.enabled$);
+  const setVideoEnabled = useBehavior(muteStates.video.setEnabled$);
   const toggleVideo = useBehavior(muteStates.video.toggle$);
   const participantCount = useBehavior(vm.participantCount$);
   const layoutSwitchVm = useBehavior(vm.layoutSwitchVm$);
@@ -116,15 +117,15 @@ export const VoiceFooter: FC<Props> = ({
     const retryId = setInterval(() => {
       if (!videoEnabled && toggleVideo) toggleVideo();
     }, VIDEO_TOGGLE_RETRY_INTERVAL_MS);
-    const giveUpId = setTimeout(
-      () => setVideoPending(false),
-      VIDEO_TOGGLE_PENDING_TIMEOUT_MS,
-    );
+    const giveUpId = setTimeout(() => {
+      setVideoPending(false);
+      setVideoEnabled?.(false);
+    }, VIDEO_TOGGLE_PENDING_TIMEOUT_MS);
     return (): void => {
       clearInterval(retryId);
       clearTimeout(giveUpId);
     };
-  }, [videoPending, videoEnabled, toggleVideo]);
+  }, [videoPending, videoEnabled, toggleVideo, setVideoEnabled]);
   const videoActive = videoEnabled || videoPending;
   const canSwitchToVideoFromEarpiece =
     earpieceMode && audioOutputSwitcher !== null && availableCameras.size > 0;
@@ -173,6 +174,7 @@ export const VoiceFooter: FC<Props> = ({
     if (videoPending) {
       haptic("tap");
       setVideoPending(false);
+      setVideoEnabled?.(false);
       return;
     }
     if (toggleVideo) {
@@ -195,6 +197,7 @@ export const VoiceFooter: FC<Props> = ({
     toggleVideo,
     videoEnabled,
     videoPending,
+    setVideoEnabled,
     canSwitchToVideoFromEarpiece,
     audioOutputSwitcher,
   ]);

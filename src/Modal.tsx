@@ -90,7 +90,9 @@ export const Modal: FC<Props> = ({
         dismissible={onDismiss !== undefined}
       >
         <Drawer.Portal container={rootElement}>
-          <Drawer.Overlay className={classNames(overlayStyles.bg)} />
+          <Drawer.Overlay
+            className={classNames(overlayStyles.bg, styles.backdrop)}
+          />
           <Drawer.Content
             className={classNames(
               className,
@@ -125,7 +127,11 @@ export const Modal: FC<Props> = ({
       <DialogRoot open={open} onOpenChange={onOpenChange}>
         <DialogPortal container={rootElement}>
           <DialogOverlay
-            className={classNames(overlayStyles.bg, overlayStyles.animate)}
+            className={classNames(
+              overlayStyles.bg,
+              overlayStyles.animate,
+              styles.backdrop,
+            )}
             // Radix dismisses on a pointer down outside the dialog, but only
             // for event targets that are a `Node` of the window it was loaded
             // in. A host can move the dialog into another window (a Document

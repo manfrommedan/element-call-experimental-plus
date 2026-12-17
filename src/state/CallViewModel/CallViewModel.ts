@@ -84,6 +84,10 @@ import {
 } from "../../utils/errors.ts";
 import { createToggle$ } from "../../utils/observable";
 import { type BackgroundEffectsState } from "../BackgroundEffects";
+import {
+  createFaceLightViewModel,
+  type FaceLightViewModel,
+} from "../FaceLight.ts";
 import { createFloatingTile } from "../FloatingTile.ts";
 import { gridLikeLayout } from "../GridLikeLayout";
 import {
@@ -329,6 +333,7 @@ interface LayoutScanState {
  * (Mocking this interface should allow building a full view in all states.)
  */
 export interface CallViewModel {
+  faceLight: FaceLightViewModel;
   // lifecycle
   autoLeave$: Observable<AutoLeaveReason>;
   /**
@@ -1799,6 +1804,7 @@ export function createCallViewModel$(
     });
 
   return {
+    faceLight: createFaceLightViewModel(scope),
     autoLeave$: autoLeave$,
     ringingVm$: ringingMedia$,
     ringingStatusLocation: header === HeaderStyle.AppBar ? "app_bar" : "tile",
