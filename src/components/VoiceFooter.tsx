@@ -26,12 +26,14 @@ import { useTranslation } from "react-i18next";
 
 import { EndCallButton, MicButton, VideoButton } from "../button/Button";
 import { ReactionToggleButton } from "../button/ReactionToggleButton";
+import { onRingingChangedHandler$ } from "../controls";
 import { useMediaDevices } from "../MediaDevicesContext";
 import { Modal } from "../Modal";
 import { LayoutSwitch } from "../room/LayoutSwitch";
 import { type CallViewModel } from "../state/CallViewModel/CallViewModel";
 import { type AudioOutputDeviceLabel } from "../state/MediaDevices";
 import { type MuteStates } from "../state/MuteStates";
+import { useUrlParams } from "../UrlParams";
 import { useBehavior } from "../useBehavior";
 import styles from "./VoiceFooter.module.css";
 
@@ -51,6 +53,9 @@ const RINGBACK_CADENCE_MS = 6_000;
 // 0.35 × 2 oscillators = 0.70 peak; sits below the [-1, 1] clip ceiling.
 const RINGBACK_GAIN = 0.35;
 const RINGBACK_RAMP_S = 0.08;
+// Grace window for an embedding mobile host to inject `controls.onRingingChanged`
+// before falling back to Web Audio (which plays on the media/speaker stream).
+const HOST_RINGBACK_BRIDGE_WAIT_MS = 600;
 
 interface Props {
   vm: CallViewModel;
@@ -85,12 +90,13 @@ export const VoiceFooter: FC<Props> = ({
   const isWaitingForRemote = participantCount <= 1;
   const elapsedSeconds = useElapsedSeconds(!isWaitingForRemote);
 
+  const { controlledAudioDevices } = useUrlParams();
   const mediaDevices = useMediaDevices();
   const availableOutputs = useBehavior(mediaDevices.audioOutput.available$);
   const selectedOutput = useBehavior(mediaDevices.audioOutput.selected$);
   const [pickerOpen, setPickerOpen] = useState(false);
 
-  useOutgoingRingback(ringing);
+  useOutgoingRingback(ringing, controlledAudioDevices);
   useConnectHaptic(participantCount > 1);
   useNotifyHostOnRemoteJoined(participantCount > 1);
 
@@ -448,18 +454,46 @@ function useConnectHaptic(connected: boolean): void {
 
 /**
  * Plays the ringback, handing it to the host when the host can play it as call audio.
+ *
+ * When `waitForHostBridge` is true (controlled mobile audio), gives the host a
+ * brief window to inject `controls.onRingingChanged` after mount before falling
+ * back to Web Audio, preventing the first ring pulse from leaking onto the
+ * loudspeaker via the media stream.
  */
-export function useOutgoingRingback(active: boolean): void {
-  const hostPlaysRingback = window.controls.onRingingChanged !== undefined;
+export function useOutgoingRingback(
+  active: boolean,
+  waitForHostBridge = false,
+): void {
+  const registeredHandler = useBehavior(onRingingChangedHandler$);
+  const onRingingChanged =
+    registeredHandler ?? window.controls.onRingingChanged;
+  const hostPlaysRingback = onRingingChanged !== undefined;
+
+  const [fallbackReady, setFallbackReady] = useState(!waitForHostBridge);
+  useEffect(() => {
+    if (!waitForHostBridge || hostPlaysRingback) {
+      setFallbackReady(!waitForHostBridge);
+      return undefined;
+    }
+    if (!active) {
+      setFallbackReady(false);
+      return undefined;
+    }
+    const id = setTimeout(
+      () => setFallbackReady(true),
+      HOST_RINGBACK_BRIDGE_WAIT_MS,
+    );
+    return (): void => clearTimeout(id);
+  }, [active, waitForHostBridge, hostPlaysRingback]);
 
   useEffect(() => {
-    if (!hostPlaysRingback) return undefined;
-    window.controls.onRingingChanged?.(active);
-    return (): void => window.controls.onRingingChanged?.(false);
-  }, [active, hostPlaysRingback]);
+    if (!onRingingChanged) return undefined;
+    onRingingChanged(active);
+    return (): void => onRingingChanged(false);
+  }, [active, onRingingChanged]);
 
   useEffect(() => {
-    if (!active || hostPlaysRingback) return undefined;
+    if (!active || hostPlaysRingback || !fallbackReady) return undefined;
     const AudioCtx = window.AudioContext ?? window.webkitAudioContext;
     if (!AudioCtx) return undefined;
     const ctx: AudioContext = new AudioCtx();
@@ -505,7 +539,7 @@ export function useOutgoingRingback(active: boolean): void {
       if (timeoutId !== undefined) clearTimeout(timeoutId);
       void ctx.close().catch(() => undefined);
     };
-  }, [active, hostPlaysRingback]);
+  }, [active, hostPlaysRingback, fallbackReady]);
 }
 
 declare global {

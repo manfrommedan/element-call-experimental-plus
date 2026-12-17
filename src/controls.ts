@@ -6,7 +6,7 @@ Please see LICENSE in the repository root for full details.
 */
 
 import { logger } from "matrix-js-sdk/lib/logger";
-import { Subject } from "rxjs";
+import { BehaviorSubject, Subject } from "rxjs";
 
 export interface Controls {
   canEnterPip(): boolean;
@@ -101,6 +101,14 @@ export const outputDevice$ = new Subject<string>();
  */
 export const setAudioEnabled$ = new Subject<boolean>();
 
+/**
+ * Tracks the host's `controls.onRingingChanged` callback so React hooks react
+ * even if the host injects the callback after the call view has already mounted.
+ */
+export const onRingingChangedHandler$ = new BehaviorSubject<
+  ((ringing: boolean) => void) | undefined
+>(undefined);
+
 let playbackStartedEmitted = false;
 export const setPlaybackStarted = (): void => {
   if (!playbackStartedEmitted) {
@@ -173,5 +181,11 @@ window.controls = {
   },
   setOutputDevice(id: string): void {
     this.setAudioDevice(id);
+  },
+  get onRingingChanged(): ((ringing: boolean) => void) | undefined {
+    return onRingingChangedHandler$.value;
+  },
+  set onRingingChanged(handler: ((ringing: boolean) => void) | undefined) {
+    onRingingChangedHandler$.next(handler);
   },
 };

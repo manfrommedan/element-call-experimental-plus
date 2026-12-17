@@ -60,17 +60,23 @@ export const MemberAudioRenderer: FC<MemberAudioRendererProps> = ({
   const { pan: stereoPan, volume: volumeFactor } = useEarpieceAudioConfig();
   const shouldUseAudioContext = stereoPan !== 0;
 
-  // initialize the potentially used audio context.
+  // initialize the potentially used audio context only when earpiece stereo pan
+  // is active (iOS). Leaving an idle AudioContext open on Android grabs a media
+  // output stream that can interfere with WebRTC Bluetooth SCO / hardware AEC.
   const [audioContext, setAudioContext] = useState<AudioContext | undefined>(
     undefined,
   );
   useEffect(() => {
+    if (!shouldUseAudioContext) {
+      setAudioContext(undefined);
+      return undefined;
+    }
     const ctx = new AudioContext();
     setAudioContext(ctx);
     return (): void => {
       void ctx.close();
     };
-  }, []);
+  }, [shouldUseAudioContext]);
   const audioNodes = useMemo(
     () => ({
       gain: audioContext?.createGain(),

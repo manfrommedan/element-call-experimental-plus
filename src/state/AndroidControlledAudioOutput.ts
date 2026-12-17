@@ -11,6 +11,7 @@ import {
 } from "matrix-js-sdk/lib/matrixrtc";
 import {
   distinctUntilChanged,
+  filter,
   map,
   merge,
   type Observable,
@@ -46,6 +47,13 @@ type ControllerState = {
    * The effective selected device, always valid against available devices.
    */
   selectedDeviceId: string | undefined;
+  /**
+   * Incremented only when a selection change originates locally (user pick or
+   * device list update) and must be forwarded to the host. Host-reported
+   * `routeChanged` updates leave this untouched so we never echo a route report
+   * back as a new selection command (which causes BT/speaker oscillation).
+   */
+  hostNotificationSeq: number;
 };
 
 /**
@@ -140,19 +148,29 @@ export class AndroidControlledAudioOutput implements MediaDevice<
       ),
     );
 
-    // Effect 1: notify host when effective selection changes
-    this.selected$
-      // It is a behavior so it has built-in distinct until change
-      .pipe(scope.bind())
-      .subscribe((device) => {
-        // Let the hosting application know which output device has been selected.
-        if (device !== undefined) {
-          this.logger.info("onAudioDeviceSelect called:", device);
-          controls.onAudioDeviceSelect?.(device.id);
+    // Effect 1: notify host only when a locally-decided selection changes.
+    // Never echo host-reported routeChanged updates back to the host.
+    this.controllerState$
+      .pipe(
+        filter(
+          (state) =>
+            state.hostNotificationSeq > 0 &&
+            state.selectedDeviceId !== undefined,
+        ),
+        distinctUntilChanged(
+          (a, b) => a.hostNotificationSeq === b.hostNotificationSeq,
+        ),
+        scope.bind(),
+      )
+      .subscribe((state) => {
+        const deviceId = state.selectedDeviceId;
+        if (deviceId !== undefined) {
+          this.logger.info("onAudioDeviceSelect called:", deviceId);
+          controls.onAudioDeviceSelect?.(deviceId);
           // Also invoke the deprecated callback for backward compatibility
           // TODO: it appears that on Android the hosting application is only using the deprecated callback (onOutputDeviceSelect)
           // and not the new one (onAudioDeviceSelect), we should clean this up and only have one callback for audio device selection.
-          controls.onOutputDeviceSelect?.(device.id);
+          controls.onOutputDeviceSelect?.(deviceId);
         }
       });
   }
@@ -162,6 +180,7 @@ export class AndroidControlledAudioOutput implements MediaDevice<
       devices: [],
       preferredDeviceId: undefined,
       selectedDeviceId: undefined,
+      hostNotificationSeq: 0,
     };
 
     // Merge the two possible inputs observable as a single
@@ -204,11 +223,17 @@ export class AndroidControlledAudioOutput implements MediaDevice<
                 currentSelectedId: state.selectedDeviceId,
                 preferredDeviceId: state.preferredDeviceId,
               });
+              const selectionChanged =
+                chosenDevice !== undefined &&
+                chosenDevice !== state.selectedDeviceId;
 
               return {
                 ...state,
                 devices: action.devices,
                 selectedDeviceId: chosenDevice,
+                hostNotificationSeq: selectionChanged
+                  ? state.hostNotificationSeq + 1
+                  : state.hostNotificationSeq,
               };
             }
             case "selectDevice": {
@@ -218,11 +243,17 @@ export class AndroidControlledAudioOutput implements MediaDevice<
                 currentSelectedId: state.selectedDeviceId,
                 preferredDeviceId: action.deviceId,
               });
+              const selectionChanged =
+                chosenDevice !== undefined &&
+                chosenDevice !== state.selectedDeviceId;
 
               return {
                 ...state,
                 preferredDeviceId: action.deviceId,
                 selectedDeviceId: chosenDevice,
+                hostNotificationSeq: selectionChanged
+                  ? state.hostNotificationSeq + 1
+                  : state.hostNotificationSeq,
               };
             }
             case "routeChanged": {

@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import { type FC } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -13,8 +13,11 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import "../controls";
 import { useOutgoingRingback } from "./VoiceFooter";
 
-const Ringing: FC<{ active: boolean }> = ({ active }) => {
-  useOutgoingRingback(active);
+const Ringing: FC<{ active: boolean; waitForHostBridge?: boolean }> = ({
+  active,
+  waitForHostBridge,
+}) => {
+  useOutgoingRingback(active, waitForHostBridge);
   return null;
 };
 
@@ -32,7 +35,8 @@ describe("outgoing ringback", () => {
   });
 
   afterEach(() => {
-    delete window.controls.onRingingChanged;
+    window.controls.onRingingChanged = undefined;
+    vi.useRealTimers();
   });
 
   test("is handed to the host when the host can play it", () => {
@@ -53,6 +57,34 @@ describe("outgoing ringback", () => {
 
   test("is played here when the host cannot", () => {
     render(<Ringing active={true} />);
+    expect(window.AudioContext).toHaveBeenCalled();
+  });
+
+  test("waits for a late host bridge in controlled-audio mode instead of leaking the first pulse to Web Audio", () => {
+    vi.useFakeTimers();
+    render(<Ringing active={true} waitForHostBridge={true} />);
+    expect(window.AudioContext).not.toHaveBeenCalled();
+
+    const onRingingChanged = vi.fn();
+    act(() => {
+      window.controls.onRingingChanged = onRingingChanged;
+    });
+    expect(onRingingChanged).toHaveBeenLastCalledWith(true);
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(window.AudioContext).not.toHaveBeenCalled();
+  });
+
+  test("falls back to Web Audio if controlled-audio host never registers onRingingChanged", () => {
+    vi.useFakeTimers();
+    render(<Ringing active={true} waitForHostBridge={true} />);
+    expect(window.AudioContext).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(700);
+    });
     expect(window.AudioContext).toHaveBeenCalled();
   });
 });

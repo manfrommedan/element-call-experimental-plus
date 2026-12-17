@@ -627,4 +627,37 @@ describe("Route reported by the host", () => {
       virtualEarpiece: false,
     });
   });
+
+  it("Does not echo host-reported routes back to onAudioDeviceSelect (no feedback loop)", async () => {
+    const controlledAudioOutput = new AndroidControlledAudioOutput(
+      of(BT_HEADSET_BASE_DEVICE_LIST),
+      testScope,
+      RTC_CALL_INTENT_AUDIO,
+      mockControls,
+    );
+
+    // Initial selection notifies the host once (BT headset).
+    expect(mockControls.onAudioDeviceSelect).toHaveBeenCalledTimes(1);
+    expect(mockControls.onAudioDeviceSelect).toHaveBeenLastCalledWith(
+      BT_HEADSET_DEVICE.id,
+    );
+
+    // User switches to speaker: notifies the host once more.
+    controlledAudioOutput.select(SPEAKER_DEVICE.id);
+    expect(mockControls.onAudioDeviceSelect).toHaveBeenCalledTimes(2);
+    expect(mockControls.onAudioDeviceSelect).toHaveBeenLastCalledWith(
+      SPEAKER_DEVICE.id,
+    );
+
+    // Intermediate host route reports during BT SCO teardown must update UI
+    // state without firing commands back into native audio routing.
+    outputDevice$.next(EARPIECE_DEVICE.id);
+    outputDevice$.next(SPEAKER_DEVICE.id);
+
+    expect(mockControls.onAudioDeviceSelect).toHaveBeenCalledTimes(2);
+    expect(await firstValueFrom(controlledAudioOutput.selected$)).toEqual({
+      id: SPEAKER_DEVICE.id,
+      virtualEarpiece: false,
+    });
+  });
 });
