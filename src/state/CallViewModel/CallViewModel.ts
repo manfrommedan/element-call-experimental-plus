@@ -71,6 +71,7 @@ import {
   type ReactionOption,
 } from "../../reactions";
 import {
+  backgroundEffect as backgroundEffectSetting,
   duplicateTiles,
   playReactionsSound,
   showReactions,
@@ -639,6 +640,29 @@ export function createCallViewModel$(
     logger,
   );
   followDevice(scope, camera$, mediaDevices.videoInput, "camera", logger);
+
+  let effectBeforeRearCamera:
+    | ReturnType<typeof backgroundEffectSetting.getValue>
+    | undefined;
+  camera$
+    .pipe(
+      switchMap((camera) => camera?.facingMode$ ?? of(undefined)),
+      scope.bind(),
+      distinctUntilChanged(),
+    )
+    .subscribe((facingMode) => {
+      const selectedEffect = backgroundEffectSetting.getValue();
+      if (facingMode === "environment") {
+        if (selectedEffect !== "none") {
+          effectBeforeRearCamera = selectedEffect;
+          backgroundEffectSetting.setValue("none");
+        }
+      } else if (facingMode === "user" && effectBeforeRearCamera) {
+        backgroundEffectSetting.setValue(effectBeforeRearCamera);
+        effectBeforeRearCamera = undefined;
+      }
+    });
+  scope.onEnd(() => backgroundEffectSetting.setValue("none"));
 
   // A camera wanted at the join was left out of it while the processor was
   // prepared (see initialPublishRequests), and is published once that is known
