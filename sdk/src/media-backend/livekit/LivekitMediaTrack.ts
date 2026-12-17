@@ -251,12 +251,11 @@ export function createLocalLivekitMediaTrack(
       const track = videoTrack();
       if (!track) return;
       const processor = track.getProcessor() as LivekitProcessor | undefined;
-      if (processor) await track.stopProcessor();
       await track.restartTrack({
         facingMode:
           facingModeOf(sourceTrack(track)) === "user" ? "environment" : "user",
       });
-      if (processor)
+      if (processor && track.getProcessor() === undefined)
         await track.setProcessor(toLivekitProcessor(processor.source));
       return track.mediaStreamTrack.getSettings().deviceId;
     },

@@ -359,14 +359,18 @@ describe("createLivekitMediaTrack", () => {
     const processor = {
       source: { name: "blur" } as VideoProcessor,
     };
+    let currentProcessor: typeof processor | undefined = processor;
     const camera = Object.assign(Object.create(LocalVideoTrack.prototype), {
       source: Track.Source.Camera,
       _mediaStreamTrack: source,
       mediaStream: { getVideoTracks: () => [source] },
-      getProcessor: () => processor,
+      getProcessor: () => currentProcessor,
       stopProcessor: vi.fn().mockResolvedValue(undefined),
       setProcessor: vi.fn().mockResolvedValue(undefined),
-      restartTrack: vi.fn().mockResolvedValue(undefined),
+      restartTrack: vi.fn().mockImplementation(async () => {
+        currentProcessor = undefined;
+        await Promise.resolve();
+      }),
     }) as LocalVideoTrack;
     const { participant, publication, room } = fakes({
       track: camera as unknown as FakeTrack,
@@ -383,14 +387,11 @@ describe("createLivekitMediaTrack", () => {
 
     await track.switchFacingMode();
 
-    expect(camera.stopProcessor).toHaveBeenCalledOnce();
+    expect(camera.stopProcessor).not.toHaveBeenCalled();
     expect(camera.restartTrack).toHaveBeenCalledExactlyOnceWith({
       facingMode: "environment",
     });
     expect(camera.setProcessor).toHaveBeenCalledOnce();
-    expect(
-      vi.mocked(camera.stopProcessor).mock.invocationCallOrder[0],
-    ).toBeLessThan(vi.mocked(camera.restartTrack).mock.invocationCallOrder[0]);
     expect(
       vi.mocked(camera.restartTrack).mock.invocationCallOrder[0],
     ).toBeLessThan(vi.mocked(camera.setProcessor).mock.invocationCallOrder[0]);
