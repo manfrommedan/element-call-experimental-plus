@@ -32,6 +32,7 @@ interface WasmFileset {
 }
 
 const wasmFileset: WasmFileset = { wasmLoaderPath, wasmBinaryPath };
+const MAX_EFFECT_FPS = 12;
 
 /**
  * Track processor that applies effects such as blurring to a user's background.
@@ -47,6 +48,8 @@ export class BackgroundEffectTransformer extends BackgroundTransformer {
    */
   public onFirstFrame: (() => void) | undefined;
   private drewAFrame = false;
+  private processingFrame = false;
+  private lastProcessedAt: number | undefined;
 
   public constructor(opts: BackgroundOptions) {
     super(opts);
@@ -64,6 +67,17 @@ export class BackgroundEffectTransformer extends BackgroundTransformer {
     frame: VideoFrame,
     controller: TransformStreamDefaultController<VideoFrame>,
   ): Promise<void> {
+    const now = performance.now();
+    if (
+      this.processingFrame ||
+      (this.lastProcessedAt !== undefined &&
+        now - this.lastProcessedAt < 1000 / MAX_EFFECT_FPS)
+    ) {
+      frame.close();
+      return;
+    }
+    this.processingFrame = true;
+    this.lastProcessedAt = now;
     // From the LK docs:
     // > Render a copy of the first frame is rendered to the screen as soon as possible to act
     // > as a less jarring initial state than a solid color while the synchronous work below
@@ -75,7 +89,11 @@ export class BackgroundEffectTransformer extends BackgroundTransformer {
     // To not show the blank frame, we have our own mechanism for hiding the loading overlay:
     // `onFirstFrame` is what the EC UI will listen to and only then show the video feed.
     this.isFirstFrame = false;
-    await super.transform(frame, controller);
+    try {
+      await super.transform(frame, controller);
+    } finally {
+      this.processingFrame = false;
+    }
   }
 
   /**

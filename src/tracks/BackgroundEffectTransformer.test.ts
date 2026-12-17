@@ -18,7 +18,7 @@ import {
   canSegment,
 } from "./BackgroundEffectTransformer";
 
-const frame = {} as VideoFrame;
+const frame = { close: vi.fn() } as unknown as VideoFrame;
 const controller = {} as TransformStreamDefaultController<VideoFrame>;
 const stats = { processingTimeMs: 1, segmentationTimeMs: 1, filterTimeMs: 0 };
 
@@ -105,6 +105,22 @@ describe("BackgroundEffectTransformer", () => {
 
     await transformer.transform(frame, controller);
     expect(onFrameProcessed).toHaveBeenCalledWith(stats);
+  });
+
+  it("drops and closes frames that arrive while processing or above the effect rate", async () => {
+    vi.spyOn(BackgroundTransformer.prototype, "transform").mockImplementation(
+      async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 100));
+      },
+    );
+    const transformer = new BackgroundEffectTransformer({});
+
+    const first = transformer.transform(frame, controller);
+    await transformer.transform(frame, controller);
+    await transformer.transform(frame, controller);
+    await first;
+
+    expect(frame.close).toHaveBeenCalledTimes(3);
   });
 
   it("never sends the first frame on untouched", async () => {
