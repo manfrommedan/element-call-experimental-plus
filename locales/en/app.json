@@ -302,6 +302,11 @@
   "unauthenticated_view_ssla_caption": "By clicking \"Go\", you agree to our <2>Software and Services License Agreement (SSLA)</2>",
   "unmute_microphone_button_label": "Unmute microphone",
   "version": "{{productName}} version: {{version}}",
+  "video_effects": {
+    "button_label": "Effects",
+    "face_light_label": "Face light",
+    "modal_title": "Video effects"
+  },
   "video_tile": {
     "always_show": "Always show",
     "call_ended": "Call ended",

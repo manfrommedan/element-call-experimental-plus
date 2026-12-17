@@ -107,6 +107,7 @@ import {
   createCallViewModel$,
   initialPublishRequests,
 } from "../state/CallViewModel/CallViewModel.ts";
+import { faceLight$, setFaceLight } from "../state/FaceLight.ts";
 import { type Layout } from "../state/layout-types.ts";
 import { muteAllAudio$ } from "../state/MuteAllAudioModel.ts";
 import { type MuteStates } from "../state/MuteStates";
@@ -450,6 +451,9 @@ export const InCallView: FC<InCallViewProps> = ({
   );
 
   const phoneVoiceMode = useBehavior(vm.phoneVoiceMode$);
+  const videoEnabled = useBehavior(muteStates.video.enabled$);
+  const faceLight = useBehavior(faceLight$);
+  useEffect(() => (): void => setFaceLight(false), []);
   const ringingVm = useBehavior(vm.ringingVm$);
   const remoteMembers = useBehavior(vm.remoteMembers$);
   const participantCount = useBehavior(vm.participantCount$);
@@ -849,6 +853,13 @@ export const InCallView: FC<InCallViewProps> = ({
       {reconnectingToast}
       {screenShareToast}
       {earpieceOverlay}
+      {faceLight && videoEnabled && (
+        <div
+          className={styles.faceLight}
+          aria-hidden="true"
+          data-testid="face-light-overlay"
+        />
+      )}
       <ReactionsOverlay vm={vm} />
       <LowBandwidthIndicator
         ref={indicatorRef}

@@ -18,6 +18,7 @@ import { type MatrixClient } from "matrix-js-sdk";
 import { type FC, type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { VideoEffectsSettingsSection } from "../components/VideoEffectsModal";
 import { useHostBridge } from "../HostBridge";
 import { useMediaDevices } from "../MediaDevicesContext";
 import { Modal } from "../Modal";
@@ -242,6 +243,7 @@ export const SettingsModal: FC<Props> = ({
         </Form>
         <Separator />
         <BlurCheckbox />
+        <VideoEffectsSettingsSection />
         <LowBandwidthModeSwitch vm={developerSettingsVm} />
       </>
     ),

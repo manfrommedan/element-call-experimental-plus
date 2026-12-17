@@ -243,6 +243,11 @@
   "unauthenticated_view_ssla_caption": "Нажимая «Перейти», вы соглашаетесь с нашим лицензионным соглашением на <2> программное обеспечение и услуги (SSLA) </2>",
   "unmute_microphone_button_label": "Включить микрофон",
   "version": "{{productName}} версия: {{version}}",
+  "video_effects": {
+    "button_label": "Эффекты",
+    "face_light_label": "Подсветка лица",
+    "modal_title": "Эффекты видео"
+  },
   "video_tile": {
     "always_show": "Показывать всегда",
     "call_ended": "Вызов завершен",

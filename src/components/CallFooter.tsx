@@ -5,8 +5,10 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
+import { BlurIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
+import { Button as CpdButton, Tooltip } from "@vector-im/compound-web";
 import classNames from "classnames";
-import { type FC, type JSX, type Ref, useMemo } from "react";
+import { type FC, type JSX, type Ref, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -21,12 +23,14 @@ import LogoMark from "../icons/LogoMark.svg?react";
 import LogoType from "../icons/LogoType.svg?react";
 import { LayoutSwitch } from "../room/LayoutSwitch";
 import { type Behavior } from "../state/Behavior";
+import { faceLight$ } from "../state/FaceLight";
 import { type LayoutSwitchViewModel } from "../state/LayoutSwitchViewModel";
 import { type ViewModel } from "../state/ViewModel";
 import { useBehavior } from "../useBehavior";
 import styles from "./CallFooter.module.css";
 import { MediaMenuButton } from "./MediaMenuButton";
 import { type MediaMenuViewModel } from "./MediaMenuViewModel";
+import { VideoEffectsModal } from "./VideoEffectsModal";
 
 export interface AudioOutputSwitcher {
   targetOutput: string;
@@ -126,6 +130,21 @@ export const CallFooter: FC<FooterProps> = ({
   const buttonSize = useBehavior(vm.buttonSize$);
   const background = useBehavior(vm.background$);
   const showLogo = useBehavior(vm.showLogo$);
+  const cameraEnabled = useBehavior(cameraMenuVm.enabled$);
+  const cameraOptions = useBehavior(cameraMenuVm.options$);
+  const cameraBackgroundEffect = useBehavior(cameraMenuVm.backgroundEffect$);
+  const cameraBackgroundEffects = useBehavior(cameraMenuVm.backgroundEffects$);
+  const faceLight = useBehavior(faceLight$);
+  const [effectsOpen, setEffectsOpen] = useState(false);
+
+  const showMobileEffectsButton =
+    showModals &&
+    cameraOptions.length === 0 &&
+    cameraEnabled &&
+    cameraBackgroundEffects.length > 0;
+  const hasActiveVideoEffect =
+    faceLight ||
+    (cameraBackgroundEffect !== undefined && cameraBackgroundEffect !== "none");
 
   const buttons: JSX.Element[] = [];
 
@@ -144,6 +163,21 @@ export const CallFooter: FC<FooterProps> = ({
       buttonRef={cameraButtonRef}
     />,
   );
+
+  if (showMobileEffectsButton) {
+    buttons.push(
+      <Tooltip key="video_effects" label={t("video_effects.button_label")}>
+        <CpdButton
+          iconOnly
+          size={buttonSize}
+          kind={hasActiveVideoEffect ? "primary" : "secondary"}
+          Icon={BlurIcon}
+          onClick={() => setEffectsOpen(true)}
+          data-testid="incall_video_effects"
+        />
+      </Tooltip>,
+    );
+  }
 
   if (toggleScreenSharing !== undefined) {
     buttons.push(
@@ -261,6 +295,13 @@ export const CallFooter: FC<FooterProps> = ({
         >
           {buttons}
         </div>
+      )}
+      {showMobileEffectsButton && (
+        <VideoEffectsModal
+          open={effectsOpen}
+          onDismiss={() => setEffectsOpen(false)}
+          vm={cameraMenuVm}
+        />
       )}
     </div>
   );

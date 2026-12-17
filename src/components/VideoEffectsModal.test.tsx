@@ -1,0 +1,90 @@
+/*
+Copyright 2026 New Vector Ltd.
+
+SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
+Please see LICENSE in the repository root for full details.
+*/
+
+import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { TooltipProvider } from "@vector-im/compound-web";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { faceLight$, setFaceLight } from "../state/FaceLight";
+import { createStaticViewModel } from "../state/ViewModel";
+import { type MediaMenuSnapshot } from "./MediaMenuViewModel";
+import { VideoEffectsModal } from "./VideoEffectsModal";
+
+function makeCameraMenuVm(
+  overrides: Partial<MediaMenuSnapshot> = {},
+): ReturnType<typeof createStaticViewModel<MediaMenuSnapshot>> {
+  return createStaticViewModel<MediaMenuSnapshot>({
+    enabled: true,
+    busy: false,
+    toggle: vi.fn(),
+    unavailableReason: undefined,
+    options: [],
+    selected: undefined,
+    select: undefined,
+    outputOptions: [],
+    selectedOutput: undefined,
+    selectOutput: undefined,
+    backgroundEffect: "none",
+    backgroundEffects: [
+      { id: "none", kind: "none", removable: false },
+      { id: "blur", kind: "blur", removable: false },
+      {
+        id: "image:arc",
+        kind: "image",
+        imageUrl: "/arc.jpg",
+        removable: false,
+      },
+    ],
+    backgroundEffectNotice: undefined,
+    backgroundEffectSettling: false,
+    backgroundImageRefusal: undefined,
+    selectBackgroundEffect: vi.fn(),
+    addBackgroundImage: vi.fn(),
+    removeBackgroundEffect: vi.fn(),
+    cameraTrack: null,
+    ...overrides,
+  });
+}
+
+describe("VideoEffectsModal", () => {
+  afterEach(() => {
+    setFaceLight(false);
+  });
+
+  it("lets the user pick blur, upload a custom background image, and toggle face light", async () => {
+    const user = userEvent.setup();
+    const selectBackgroundEffect = vi.fn();
+    const addBackgroundImage = vi.fn();
+    const vm = makeCameraMenuVm({
+      selectBackgroundEffect,
+      addBackgroundImage,
+    });
+
+    render(
+      <TooltipProvider>
+        <VideoEffectsModal open onDismiss={vi.fn()} vm={vm} />
+      </TooltipProvider>,
+    );
+
+    await user.click(screen.getByRole("menuitemradio", { name: "Blur" }));
+    expect(selectBackgroundEffect).toHaveBeenCalledWith("blur");
+
+    const file = new File(["img"], "asylum.jpg", { type: "image/jpeg" });
+    const input = screen.getByTestId("video-effects-file-input");
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(addBackgroundImage).toHaveBeenCalledWith(file);
+
+    const faceLightToggle = screen.getByRole("checkbox", {
+      name: "Face light",
+    });
+    expect(faceLightToggle).not.toBeChecked();
+    await user.click(faceLightToggle);
+    expect(faceLight$.value).toBe(true);
+    expect(faceLightToggle).toBeChecked();
+  });
+});
