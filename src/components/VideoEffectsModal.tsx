@@ -14,6 +14,7 @@ import {
   Label,
   Root as Form,
 } from "@vector-im/compound-web";
+import { logger } from "matrix-js-sdk/lib/logger";
 import {
   type ChangeEvent,
   type FC,
@@ -303,7 +304,9 @@ export const VideoEffectsSettingsSection: FC = () => {
             const parsed = parseEffect(optionId);
             if (parsed.kind !== "added") return;
             if (backgroundEffectSetting.getValue() === optionId) return;
-            void addedBackgrounds.remove(parsed.id);
+            void addedBackgrounds
+              .remove(parsed.id)
+              .catch((e) => logger.warn("Could not remove that background", e));
           }
         : undefined,
     [offered],

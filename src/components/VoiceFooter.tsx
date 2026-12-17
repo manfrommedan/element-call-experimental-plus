@@ -164,10 +164,17 @@ export const VoiceFooter: FC<Props> = ({
   }, [toggleAudio]);
 
   const onVideoClick = useCallback((): void => {
+    if (videoEnabled) {
+      if (!toggleVideo) return;
+      haptic("tap");
+      toggleVideo();
+      return;
+    }
     if (toggleVideo) {
       haptic("tap");
-      if (!videoEnabled) setVideoPending(true);
-      toggleVideo();
+      // The videoPending effect fires toggleVideo() once immediately and retries
+      // past any Android permission dialog race, avoiding a duplicate toggle.
+      setVideoPending(true);
       return;
     }
     // MuteStates holds the camera off while audio is on the earpiece, and in

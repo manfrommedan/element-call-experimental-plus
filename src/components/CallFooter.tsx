@@ -8,7 +8,14 @@ Please see LICENSE in the repository root for full details.
 import { BlurIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
 import { Button as CpdButton, Tooltip } from "@vector-im/compound-web";
 import classNames from "classnames";
-import { type FC, type JSX, type Ref, useMemo, useState } from "react";
+import {
+  type FC,
+  type JSX,
+  type Ref,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -142,6 +149,9 @@ export const CallFooter: FC<FooterProps> = ({
     cameraOptions.length === 0 &&
     cameraEnabled &&
     cameraBackgroundEffects.length > 0;
+  useEffect(() => {
+    if (!showMobileEffectsButton) setEffectsOpen(false);
+  }, [showMobileEffectsButton]);
   const hasActiveVideoEffect =
     faceLight ||
     (cameraBackgroundEffect !== undefined && cameraBackgroundEffect !== "none");

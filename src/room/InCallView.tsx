@@ -821,6 +821,9 @@ export const InCallView: FC<InCallViewProps> = ({
     videoEnabled &&
     cameraOptions.length === 0 &&
     cameraBackgroundEffects.length > 0;
+  useEffect(() => {
+    if (!showAppBarEffectsButton) setEffectsOpen(false);
+  }, [showAppBarEffectsButton]);
   const hasActiveVideoEffect =
     faceLight ||
     (cameraBackgroundEffect !== undefined && cameraBackgroundEffect !== "none");
