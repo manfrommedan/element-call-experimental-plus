@@ -13,8 +13,7 @@ import {
   type ObservableScope,
   trackBySource$,
 } from "@element-hq/matrixrtc-sdk";
-import { logger } from "matrix-js-sdk/lib/logger";
-import { map, of, switchMap } from "rxjs";
+import { combineLatest, map, of, switchMap } from "rxjs";
 
 import { platform } from "../../Platform";
 import { alwaysShowSelf } from "../../settings/settings";
@@ -75,24 +74,19 @@ export function createLocalUserMedia(
     switchCamera$: scope.behavior(
       platform === "desktop"
         ? of(null)
-        : facingMode$.pipe(
-            // If the camera isn't front or back-facing, don't provide a switch
-            // camera shortcut at all
-            map((facingMode) =>
-              facingMode === undefined
-                ? null
-                : (): void =>
-                    void camera$.value
-                      ?.switchFacingMode()
-                      .then((deviceId) => {
-                        // Inform the MediaDevices which camera was chosen
-                        if (deviceId !== undefined)
-                          mediaDevices.videoInput.select(deviceId);
-                      })
-                      .catch((e) =>
-                        logger.error("Failed to switch camera", facingMode, e),
-                      ),
-            ),
+        : combineLatest([
+            mediaDevices.videoInput.available$,
+            mediaDevices.videoInput.selected$,
+          ]).pipe(
+            map(([available, selected]) => {
+              if (available.size < 2) return null;
+              const deviceIds = [...available.keys()];
+              const selectedIndex = deviceIds.indexOf(selected?.id ?? "");
+              return (): void =>
+                mediaDevices.videoInput.select(
+                  deviceIds[(selectedIndex + 1) % deviceIds.length],
+                );
+            }),
           ),
     ),
   };

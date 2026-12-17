@@ -144,22 +144,26 @@ test("switch cameras", async () => {
   const facingMode$ = new BehaviorSubject<"user" | "environment" | undefined>(
     "user",
   );
-  // The SDK restarts the camera the other way round and says which device it
-  // ended up on
-  const switchFacingMode = vi.fn(async (): Promise<string> => {
-    const back = facingMode$.value === "user";
-    facingMode$.next(back ? "environment" : "user");
-    return Promise.resolve(back ? "back camera" : "front camera");
+  const selectedVideoInput = new BehaviorSubject<{ id: string } | undefined>({
+    id: "front camera",
   });
-  const selectVideoInput = vi.fn();
+  const selectVideoInput = vi.fn((id: string) => {
+    selectedVideoInput.next({ id });
+    facingMode$.next(id === "back camera" ? "environment" : "user");
+  });
   const vm = mockLocalMedia(
     rtcMembership,
     {},
-    [mockVideoTrack({ facingMode$, switchFacingMode })],
+    [mockVideoTrack({ facingMode$ })],
     mockMediaDevices({
       videoInput: {
-        available$: constant(new Map()),
-        selected$: constant(undefined),
+        available$: constant(
+          new Map([
+            ["front camera", { type: "name", name: "Front" }],
+            ["back camera", { type: "name", name: "Back" }],
+          ]),
+        ),
+        selected$: selectedVideoInput,
         select: selectVideoInput,
       },
     }),
@@ -168,7 +172,6 @@ test("switch cameras", async () => {
 
   // Switch to back camera
   vm.switchCamera$.value!();
-  expect(switchFacingMode).toHaveBeenCalledTimes(1);
   await waitFor(() => {
     expect(selectVideoInput).toHaveBeenCalledWith("back camera");
   });
@@ -176,7 +179,6 @@ test("switch cameras", async () => {
 
   // Switch to front camera
   vm.switchCamera$.value!();
-  expect(switchFacingMode).toHaveBeenCalledTimes(2);
   await waitFor(() => {
     expect(selectVideoInput).toHaveBeenLastCalledWith("front camera");
   });
