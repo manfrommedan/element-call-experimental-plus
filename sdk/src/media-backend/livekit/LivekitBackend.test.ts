@@ -5,23 +5,23 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
+import fetchMock from "fetch-mock";
 import {
   ConnectionState as LivekitConnectionState,
   type Room as LivekitRoom,
   type RemoteParticipant,
 } from "livekit-client";
-import fetchMock from "fetch-mock";
 import { logger } from "matrix-js-sdk/lib/logger";
 import { type UnstableLivekitTransport } from "matrix-js-sdk/lib/matrixrtc";
 import { BehaviorSubject, NEVER } from "rxjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { type BackendConnection, type RTCMember } from "../../api";
+import { defaultSessionTimings } from "../../config";
 import { E2eeType } from "../../encryption";
 import { MatrixRTCError, NoMatrix2AuthorizationService } from "../../errors";
 import { constant } from "../../reactive/Behavior";
 import { ObservableScope } from "../../reactive/ObservableScope";
-import { type RTCMember } from "../../api";
-import { defaultSessionTimings } from "../../config";
 import {
   flushPromises,
   mockEmitter,
@@ -148,7 +148,6 @@ describe("toMediaConnectionState", () => {
 
 describe("createLivekitBackend", () => {
   const homeserver = "https://matrix.example.org";
-  const homeserverEndpoint = `${homeserver}/_matrix/client/unstable/io.element.msc4195/rtc/livekit/delegate_delayed_leave`;
   const urlTransport: UnstableLivekitTransport = {
     type: "livekit",
     url: "wss://sfu.example.org",
@@ -160,8 +159,8 @@ describe("createLivekitBackend", () => {
   const client = {
     baseUrl: homeserver,
     getOpenIdToken: vi.fn(),
-    _unstable_getLivekitToken: vi.fn(),
-    _unstable_delegateDelayedLeave: vi.fn(),
+    getLivekitToken: vi.fn(),
+    delegateDelayedLeave: vi.fn(),
   };
   /** The connections the stubbed factory handed out, with their participants to drive. */
   let connections: {
@@ -169,6 +168,11 @@ describe("createLivekitBackend", () => {
     participants$: BehaviorSubject<RemoteParticipant[]>;
     state$: BehaviorSubject<ConnectionState>;
   }[];
+  let onCsApiMissing: () => void;
+  /** What the backend built the factory with. */
+  let factoryArgs: ConstructorParameters<
+    typeof connectionFactory.LivekitConnectionFactory
+  >;
   const connected: ConnectionState = {
     state: "authenticated",
     livekitState: LivekitConnectionState.Connected,
@@ -177,13 +181,21 @@ describe("createLivekitBackend", () => {
   /** Stands in for the factory: connections whose state and participants the test drives. */
   function stubFactory(initialState: ConnectionState): void {
     vi.spyOn(connectionFactory, "LivekitConnectionFactory").mockImplementation(
-      function (this: unknown) {
+      function (
+        this: unknown,
+        ...args: ConstructorParameters<
+          typeof connectionFactory.LivekitConnectionFactory
+        >
+      ) {
+        factoryArgs = args;
+        onCsApiMissing = args[1];
         return {
           createConnection: (
             scope: ObservableScope,
             role: auth.ConnectionRole,
             transport: UnstableLivekitTransport,
             serverName: string,
+            flow: auth.AuthFlow,
           ): Connection => {
             const participants$ = new BehaviorSubject<RemoteParticipant[]>([]);
             const state$ = new BehaviorSubject<ConnectionState>(initialState);
@@ -191,6 +203,7 @@ describe("createLivekitBackend", () => {
               role,
               transport,
               serverName,
+              flow,
               state$,
               remoteParticipants$: scope.behavior(participants$),
               livekitRoom: fakeLivekitRoom(),
@@ -232,17 +245,15 @@ describe("createLivekitBackend", () => {
   }
 
   // Delegation goes through whichever service authenticates us as a
-  // publisher: the JWT service wherever the transport names one, the
-  // homeserver for a `url` alone
+  // publisher.
   it.each([
-    ["the JWT service", exampleTransport, 404, 401, true],
-    ["the JWT service, and only it", bothTransport, 401, 404, false],
-    ["the homeserver", urlTransport, 401, 404, true],
-    ["neither", exampleTransport, 404, 404, false],
+    ["a JWT service that delegates", exampleTransport, 401, true],
+    ["a JWT service that does not delegate", exampleTransport, 404, false],
+    ["the homeserver over the JWT service", bothTransport, 404, true],
+    ["the homeserver", urlTransport, 404, true],
   ])(
-    "prepares the local transport and asks %s about delegation",
-    async (_name, transport, homeserverStatus, serviceStatus, expected) => {
-      fetchMock.post(homeserverEndpoint, homeserverStatus);
+    "prepares the local transport for delegation through %s",
+    async (_name, transport, serviceStatus, expected) => {
       fetchMock.post(
         `${exampleServiceUrl}/delegate_delayed_leave`,
         serviceStatus,
@@ -251,6 +262,10 @@ describe("createLivekitBackend", () => {
       const capabilities = await backend().prepareLocalTransport(transport);
 
       expect(capabilities).toEqual({ canDelegateDelayedLeave: expected });
+      // Only the service that issued the publisher's token is asked.
+      expect(
+        fetchMock.called(`${exampleServiceUrl}/delegate_delayed_leave`),
+      ).toBe(transport === exampleTransport);
       expect(connections).toHaveLength(1);
       expect(connections[0].connection.role).toBe("publisher");
       expect(connections[0].connection.transport).toEqual(transport);
@@ -258,10 +273,20 @@ describe("createLivekitBackend", () => {
     },
   );
 
+  it("hands every connection the factory makes the receive video choice, true until set", () => {
+    const b = backend();
+    const receiveVideo$ = factoryArgs[6];
+    expect(receiveVideo$.value).toBe(true);
+
+    b.setReceiveVideo(false);
+    expect(receiveVideo$.value).toBe(false);
+    b.setReceiveVideo(true);
+    expect(receiveVideo$.value).toBe(true);
+  });
+
   it("prepares a remote SFU's transport on its homeserver, where delegation is not possible", async () => {
-    // Our own homeserver would delegate, so only the SFU being remote can
-    // explain delegation being skipped
-    fetchMock.post(homeserverEndpoint, 401);
+    // A token through the homeserver means delegation, unless the SFU is
+    // another homeserver's.
     const remoteTransport: UnstableLivekitTransport = {
       type: "livekit",
       url: "wss://sfu.sample.com",
@@ -276,7 +301,6 @@ describe("createLivekitBackend", () => {
   });
 
   it("waits for the publisher connection to hold its token before the join", async () => {
-    fetchMock.post(homeserverEndpoint, 404);
     fetchMock.post(`${exampleServiceUrl}/delegate_delayed_leave`, 404);
     stubFactory({ state: "authenticating" });
 
@@ -293,7 +317,6 @@ describe("createLivekitBackend", () => {
   });
 
   it("fails the preparation with the publisher connection's error", async () => {
-    fetchMock.post(homeserverEndpoint, 404);
     fetchMock.post(`${exampleServiceUrl}/delegate_delayed_leave`, 404);
     stubFactory({ state: "authenticating" });
     const preparing = backend().prepareLocalTransport(exampleTransport);
@@ -303,8 +326,60 @@ describe("createLivekitBackend", () => {
     await expect(preparing).rejects.toBe(error);
   });
 
+  it.each([
+    ["names no JWT service", urlTransport],
+    ["names no url", exampleTransport],
+  ])(
+    "keeps its connections where the CS API is found missing and our transport %s",
+    async (_what, transport) => {
+      fetchMock.post(`${exampleServiceUrl}/delegate_delayed_leave`, 404);
+      await backend().prepareLocalTransport(transport);
+      onCsApiMissing();
+      expect(connections).toHaveLength(1);
+    },
+  );
+
+  it("moves the publisher to the JWT service where the CS API is found missing", async () => {
+    fetchMock.post(`${exampleServiceUrl}/delegate_delayed_leave`, 401);
+    const delegate = vi.spyOn(auth, "delegateDelayedLeave").mockResolvedValue();
+    stubFactory({ state: "authenticating" });
+
+    const b = backend();
+    let prepared = false;
+    const preparing = b.prepareLocalTransport(bothTransport).then((c) => {
+      prepared = true;
+      return c;
+    });
+    await flushPromises();
+    expect(connections).toHaveLength(1);
+    expect(connections[0].connection.flow.kind).toBe("csApi");
+
+    // The publisher's token request finds no API.
+    onCsApiMissing();
+    expect(connections).toHaveLength(2);
+    expect(connections[1].connection.role).toBe("publisher");
+    expect(connections[1].connection.transport).toEqual(bothTransport);
+    expect(connections[1].connection.flow.kind).toBe("openID");
+
+    // The replaced connection winding down is not the preparation failing.
+    connections[0].state$.next({ state: "stopped" });
+    await flushPromises();
+    expect(prepared).toBe(false);
+
+    connections[1].state$.next(connected);
+    expect(await preparing).toEqual({ canDelegateDelayedLeave: true });
+    expect(
+      fetchMock.called(`${exampleServiceUrl}/delegate_delayed_leave`),
+    ).toBe(true);
+
+    await b.delegateDelayedLeave("delay-1");
+    expect(delegate.mock.calls[0][0].flow).toEqual({
+      kind: "openID",
+      serviceUrl: exampleServiceUrl,
+    });
+  });
+
   it("delegates the leave through the flow that authenticated the publisher", async () => {
-    fetchMock.post(homeserverEndpoint, 401);
     const delegate = vi.spyOn(auth, "delegateDelayedLeave").mockResolvedValue();
     const b = backend();
     await expect(b.delegateDelayedLeave("delay-1")).rejects.toThrow(
@@ -318,7 +393,7 @@ describe("createLivekitBackend", () => {
       expect.objectContaining({
         client,
         membership: ownMemberMock,
-        transport: urlTransport,
+        flow: { kind: "csApi", url: "wss://sfu.example.org" },
         roomId: "!room:example.org",
         slotId: "m.call#ROOM",
         delayId: "delay-1",
@@ -333,6 +408,18 @@ describe("createLivekitBackend", () => {
     const legacyId = "@bob:example.org:DEV000";
     const hashedId = "2qkXfWz1S7jQmU0bJ6yN8aVtR3pLcDgHe9oZxKwMiA4";
 
+    /** A member's connection as the slot hands it out before the backend holds one. */
+    function uninitialized(
+      transport: UnstableLivekitTransport,
+    ): BackendConnection {
+      return {
+        transport,
+        serverName: "example.org",
+        state: MediaConnectionState.Uninitialized,
+        resolved: undefined,
+      };
+    }
+
     function bob(
       transport: UnstableLivekitTransport,
       backendIdentities: string[],
@@ -344,12 +431,8 @@ describe("createLivekitBackend", () => {
         userId: "@bob:example.org",
         deviceId: "DEV000",
         memberId: legacyId,
-        transport$: constant({
-          type: "livekit",
-          id: JSON.stringify(transport),
-          raw: transport,
-          resolved$: constant(undefined),
-        }),
+        matrixEventId$: constant("$bob"),
+        mediaConnection$: constant(uninitialized(transport)),
         applicationData$: constant({}),
         displayName$: constant("Bob"),
         avatarUrl$: constant(undefined),
@@ -359,7 +442,6 @@ describe("createLivekitBackend", () => {
     async function prepared(): Promise<
       ReturnType<typeof createLivekitBackend>
     > {
-      fetchMock.post(homeserverEndpoint, 404);
       fetchMock.post(`${exampleServiceUrl}/delegate_delayed_leave`, 404);
       const b = backend();
       await b.prepareLocalTransport(bothTransport);
@@ -373,7 +455,7 @@ describe("createLivekitBackend", () => {
       "matches a member with two candidate identities publishing under the %s one",
       async (_name, identity) => {
         const b = await prepared();
-        const media = b.mediaFor(
+        const { media } = b.mediaFor(
           testScope(),
           bob(bothTransport, [hashedId, legacyId]),
         );
@@ -391,9 +473,33 @@ describe("createLivekitBackend", () => {
       },
     );
 
+    it("reaches a url + livekit_service_url member through the JWT service where our transport names no url", async () => {
+      fetchMock.post(`${exampleServiceUrl}/delegate_delayed_leave`, 404);
+      const b = backend();
+      await b.prepareLocalTransport(exampleTransport);
+      const { media } = b.mediaFor(
+        testScope(),
+        bob(bothTransport, [hashedId, legacyId]),
+      );
+      await flushPromises();
+      // Bob names our JWT service, so no connection of his own, and none
+      // through a client-server API our homeserver does not have
+      expect(connections).toHaveLength(1);
+      expect(connections[0].connection.flow.kind).toBe("openID");
+
+      connections[0].participants$.next([
+        mockRemoteParticipant({
+          identity: hashedId,
+          trackPublications: new Map(),
+        }),
+      ]);
+      await flushPromises();
+      expect(media.tracks$.value).toEqual([]);
+    });
+
     it("does not match a member with two candidate identities to anyone else", async () => {
       const b = await prepared();
-      const media = b.mediaFor(
+      const { media } = b.mediaFor(
         testScope(),
         bob(bothTransport, [hashedId, legacyId]),
       );
@@ -409,7 +515,10 @@ describe("createLivekitBackend", () => {
 
     it("has no media for a member on another transport until it shows up there", async () => {
       const b = await prepared();
-      const media = b.mediaFor(testScope(), bob(otherTransport, [legacyId]));
+      const { media } = b.mediaFor(
+        testScope(),
+        bob(otherTransport, [legacyId]),
+      );
       await flushPromises();
       const remote = connections.find(
         (c) => c.connection.role === "subscriber",
@@ -438,12 +547,12 @@ describe("createLivekitBackend", () => {
 
     it("follows a member to a new transport, and drops the old connection with it", async () => {
       const b = await prepared();
-      const transport$ = new BehaviorSubject(
-        bob(bothTransport, [legacyId]).transport$.value,
+      const mediaConnection$ = new BehaviorSubject(
+        uninitialized(bothTransport),
       );
-      const media = b.mediaFor(testScope(), {
+      const { media } = b.mediaFor(testScope(), {
         ...bob(bothTransport, [legacyId]),
-        transport$,
+        mediaConnection$,
       });
       connections[0].participants$.next([
         mockRemoteParticipant({
@@ -454,7 +563,7 @@ describe("createLivekitBackend", () => {
       await flushPromises();
       expect(media.tracks$.value).toEqual([]);
 
-      transport$.next(bob(otherTransport, [legacyId]).transport$.value);
+      mediaConnection$.next(uninitialized(otherTransport));
       await flushPromises();
 
       expect(media.tracks$.value).toBeNull();
@@ -462,12 +571,13 @@ describe("createLivekitBackend", () => {
         (c) => c.connection.role === "subscriber",
       );
       expect(remote?.connection.transport).toEqual(otherTransport);
-      expect(b.connections$.value.map(({ transport }) => transport)).toEqual([
-        bothTransport,
-        otherTransport,
-      ]);
+      const transports = b.connections$.value.map(({ transport }) => transport);
+      expect(transports).toHaveLength(2);
+      expect(transports).toEqual(
+        expect.arrayContaining([bothTransport, otherTransport]),
+      );
 
-      transport$.next(bob(bothTransport, [legacyId]).transport$.value);
+      mediaConnection$.next(uninitialized(bothTransport));
       await flushPromises();
       expect(media.tracks$.value).toEqual([]);
       expect(b.connections$.value.map(({ transport }) => transport)).toEqual([
@@ -477,9 +587,9 @@ describe("createLivekitBackend", () => {
 
     it("has no media for a member without a transport, and opens no connection", async () => {
       const b = await prepared();
-      const media = b.mediaFor(testScope(), {
+      const { media } = b.mediaFor(testScope(), {
         ...bob(bothTransport, [legacyId]),
-        transport$: constant(undefined),
+        mediaConnection$: constant(undefined),
       });
       await flushPromises();
 
@@ -525,6 +635,38 @@ describe("createLivekitBackend", () => {
       );
       expect(remote?.connection.transport).toEqual(remoteTransport);
       expect(remote?.connection.serverName).toBe("sample.com");
+    });
+
+    it("hands back the connection that carries the member, the very entry of connections$", async () => {
+      fetchMock.post(`${exampleServiceUrl}/delegate_delayed_leave`, 404);
+      const b = backend();
+      // Memberships carry a `livekit_alias` the prepared transport lacks
+      const asPublished = {
+        livekit_alias: "!room:example.org",
+        ...exampleTransport,
+      } as unknown as UnstableLivekitTransport;
+      const member = bob(asPublished, [legacyId]);
+      const { connection$ } = b.mediaFor(testScope(), member);
+      expect(connection$.value).toBeUndefined();
+      expect(b.local.mediaConnection$.value).toBeUndefined();
+
+      await b.prepareLocalTransport(exampleTransport);
+      expect(connection$.value).toEqual({
+        transport: exampleTransport,
+        serverName: "example.org",
+        state: MediaConnectionState.Connected,
+        resolved: undefined,
+      });
+      expect(b.connections$.value).toHaveLength(1);
+      expect(connection$.value).toBe(b.connections$.value[0]);
+      expect(b.local.mediaConnection$.value).toBe(b.connections$.value[0]);
+
+      connections[0].state$.next({
+        state: "authenticated",
+        livekitState: LivekitConnectionState.Reconnecting,
+      });
+      expect(connection$.value?.state).toBe(MediaConnectionState.Reconnecting);
+      expect(connection$.value).toBe(b.connections$.value[0]);
     });
   });
 });

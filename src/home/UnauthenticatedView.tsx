@@ -5,36 +5,34 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { type FC, useCallback, useState, type FormEventHandler } from "react";
-import { secureRandomString } from "matrix-js-sdk/lib/randomstring";
-import { Trans, useTranslation } from "react-i18next";
-import { Button, Heading, Text } from "@vector-im/compound-web";
+import { Form, Heading, Text } from "@vector-im/compound-web";
 import { logger } from "matrix-js-sdk/lib/logger";
+import { secureRandomString } from "matrix-js-sdk/lib/randomstring";
+import { type FC, useCallback, useState, type FormEventHandler } from "react";
+import { Trans, useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 
+import { AnalyticsNotice } from "../analytics/AnalyticsNotice";
+import { generateRandomName } from "../auth/generateRandomName";
+import { useInteractiveRegistration } from "../auth/useInteractiveRegistration";
+import { useRecaptcha } from "../auth/useRecaptcha";
+import { ExternalLink, Link } from "../button/Link";
 import { useClient } from "../ClientContext";
-import { Header, HeaderLogo, LeftNav, RightNav } from "../Header";
-import { UserMenuContainer } from "../UserMenuContainer";
-import { FieldRow, InputField, ErrorMessage } from "../input/Input";
+import { Config } from "../config/Config";
+import { E2eeType } from "../e2ee/e2eeType";
+import { Header, HeaderLogo, LeftNav } from "../Header";
+import { ErrorMessage } from "../input/ErrorMessage";
+import { useOptInAnalytics } from "../settings/settings";
+import { useUrlParams } from "../UrlParams";
 import {
   createRoom,
   getRelativeRoomUrl,
   roomAliasLocalpartFromRoomName,
   sanitiseRoomNameInput,
 } from "../utils/matrix";
-import { useInteractiveRegistration } from "../auth/useInteractiveRegistration";
-import { JoinExistingCallModal } from "./JoinExistingCallModal";
-import { useRecaptcha } from "../auth/useRecaptcha";
-import { Form } from "../form/Form";
-import styles from "./UnauthenticatedView.module.css";
 import commonStyles from "./common.module.css";
-import { generateRandomName } from "../auth/generateRandomName";
-import { AnalyticsNotice } from "../analytics/AnalyticsNotice";
-import { Config } from "../config/Config";
-import { E2eeType } from "../e2ee/e2eeType";
-import { useOptInAnalytics } from "../settings/settings";
-import { ExternalLink, Link } from "../button/Link";
-import { useUrlParams } from "../UrlParams";
+import { JoinExistingCallModal } from "./JoinExistingCallModal";
+import styles from "./UnauthenticatedView.module.css";
 
 export const UnauthenticatedView: FC = () => {
   const { setClient } = useClient();
@@ -148,9 +146,6 @@ export const UnauthenticatedView: FC = () => {
             <LeftNav>
               <HeaderLogo />
             </LeftNav>
-            <RightNav hideMobile>
-              <UserMenuContainer />
-            </RightNav>
           </Header>
         )}
         <main className={commonStyles.main}>
@@ -158,31 +153,24 @@ export const UnauthenticatedView: FC = () => {
           <Heading size="lg" weight="semibold">
             {t("start_new_call")}
           </Heading>
-          <Form className={styles.form} onSubmit={onSubmit}>
-            <FieldRow>
-              <InputField
-                id="callName"
-                name="callName"
-                label={t("call_name")}
-                placeholder={t("call_name")}
-                type="text"
+          <Form.Root className={styles.form} onSubmit={onSubmit}>
+            <Form.Field name="callName">
+              <Form.Label>{t("call_name")}</Form.Label>
+              <Form.TextControl
                 required
                 autoComplete="off"
                 data-testid="home_callName"
               />
-            </FieldRow>
-            <FieldRow>
-              <InputField
-                id="displayName"
+            </Form.Field>
+            <Form.Field name="displayName">
+              <Form.Label>{t("common.display_name")}</Form.Label>
+              <Form.TextControl
                 name="displayName"
-                label={t("common.display_name")}
-                placeholder={t("common.display_name")}
-                type="text"
                 required
                 data-testid="home_displayName"
                 autoComplete="off"
               />
-            </FieldRow>
+            </Form.Field>
             {optInAnalytics === null && (
               <Text size="sm" className={styles.notice}>
                 <AnalyticsNotice />
@@ -197,23 +185,18 @@ export const UnauthenticatedView: FC = () => {
               </Trans>
             </Text>
             {error && (
-              <FieldRow>
+              <Form.Field name="error">
                 <ErrorMessage error={error} />
-              </FieldRow>
+              </Form.Field>
             )}
-            <Button
-              type="submit"
-              size="lg"
-              disabled={loading}
-              data-testid="home_go"
-            >
+            <Form.Submit size="lg" disabled={loading} data-testid="home_go">
               {loading ? t("common.loading") : t("action.go")}
-            </Button>
+            </Form.Submit>
             <div id={recaptchaId} />
-          </Form>
+          </Form.Root>
         </main>
         <footer className={styles.footer}>
-          <Text className={styles.mobileLoginLink}>
+          <Text className={styles.login}>
             <Link to="/login" data-testid="home_login">
               {t("unauthenticated_view_login_button")}
             </Link>

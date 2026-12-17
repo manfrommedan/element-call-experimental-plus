@@ -5,23 +5,24 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { expect, fn, userEvent, within } from "storybook/test";
-import { BehaviorSubject } from "rxjs";
-import { type JSX, type ReactNode } from "react";
-import { Link } from "@vector-im/compound-web";
-
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { CallFooter, type FooterSnapshot } from "./CallFooter";
-import inCallViewStyles from "../room/InCallView.module.css";
-import styles from "./CallFooter.module.css";
-import { useStaticViewModel } from "../state/ViewModel";
-import { ReactionsSenderContext } from "../reactions/useReactionsSender";
-import { type ReactionOption } from "../reactions";
+import { Link } from "@vector-im/compound-web";
+import { type JSX, type ReactNode } from "react";
+import { BehaviorSubject } from "rxjs";
+import { expect, fn, userEvent, waitFor, within } from "storybook/test";
+
+import { expectExplainsUnavailable } from "../button/expectExplainsUnavailable";
 import { MediaDevicesContext } from "../MediaDevicesContext";
-import { MediaDevices } from "../state/MediaDevices";
-import { globalScope } from "../state/ObservableScope";
+import { ReactionsSenderContext } from "../reactions/useReactionsSender";
+import inCallViewStyles from "../room/InCallView.module.css";
 import { constant } from "../state/Behavior";
 import { type LayoutMode } from "../state/LayoutSwitchViewModel";
+import { MediaDevices } from "../state/MediaDevices";
+import { globalScope } from "../state/ObservableScope";
+import { useStaticViewModel } from "../state/ViewModel";
+import { CallFooter, type FooterSnapshot } from "./CallFooter";
+import styles from "./CallFooter.module.css";
+import { type MediaMenuSnapshot } from "./MediaMenuViewModel";
 
 // consts for tests
 const reactionIdentifier = "@user:example.com:DEVICE";
@@ -34,10 +35,60 @@ const mediaDevices = new MediaDevices(globalScope, {
   controlledAudioDevices: false,
 });
 
+function menu(
+  kind: "audio" | "video",
+  withDevices: boolean,
+  lowBandwidthMode = false,
+): MediaMenuSnapshot {
+  const device = kind === "audio" ? "Microphone" : "Camera";
+  const heldOff = kind === "video" && lowBandwidthMode;
+  return {
+    enabled: !heldOff,
+    busy: false,
+    toggle: fn(),
+    unavailableReason: heldOff ? "lowBandwidthMode" : undefined,
+    options: withDevices
+      ? [
+          { id: "1", label: { type: "name", name: `${device} 1` } },
+          { id: "2", label: { type: "name", name: `${device} 2` } },
+        ]
+      : [],
+    selected: "1",
+    select: fn(),
+    outputOptions:
+      withDevices && kind === "audio"
+        ? [
+            {
+              id: "default",
+              label: { type: "default", name: "Built-in Output" },
+            },
+          ]
+        : [],
+    selectedOutput: "default",
+    selectOutput: fn(),
+    backgroundEffect: "none",
+    backgroundEffects:
+      kind === "video"
+        ? [
+            { id: "none", kind: "none" },
+            { id: "blur", kind: "blur" },
+          ]
+        : [],
+    backgroundEffectNotice: undefined,
+    backgroundEffectSettling: false,
+    backgroundImageRefusal: undefined,
+    selectBackgroundEffect: fn(),
+    addBackgroundImage: undefined,
+    removeBackgroundEffect: undefined,
+    cameraTrack: null,
+  };
+}
+
 /**
  * A wrapper component that is used for:
  *  - exposing the snapshot via props so the storybook documents the snapshot properties (basically unpack them form the vm)
- *  - constructing the layout switch view model
+ *  - constructing the layout switch and the menus' view models; the menus'
+ *    own states are in the MediaMenuButton stories
  *  - Add additional react context
  * The paraeters are all params from the FooterSnapshot,
  * the Snapshot of the vm, the wrapper will create a mocked vm from it and pass it to the CallFooter.
@@ -48,15 +99,24 @@ function CallFooterStoryWrapper({
   children,
   layout,
   setLayout,
+  withDevices,
   ...vmSnapshot
-}: Omit<FooterSnapshot, "layoutSwitchVm"> & {
+}: Omit<FooterSnapshot, "layoutSwitchVm" | "audioMenuVm" | "cameraMenuVm"> & {
   children?: false | JSX.Element | JSX.Element[] | undefined;
   layout: LayoutMode | null;
   setLayout: (value: LayoutMode) => void;
+  /** Whether the menus have devices to pick, or are plain mute buttons. */
+  withDevices: boolean;
 }): ReactNode {
+  const audioMenuVm = useStaticViewModel(menu("audio", withDevices));
+  const cameraMenuVm = useStaticViewModel(
+    menu("video", withDevices, vmSnapshot.screenShareUnavailable),
+  );
   const vm = useStaticViewModel({
     ...vmSnapshot,
     layoutSwitchVm: layout && { layout$: constant(layout), setLayout },
+    audioMenuVm,
+    cameraMenuVm,
   });
   return (
     <MediaDevicesContext value={mediaDevices}>
@@ -65,10 +125,10 @@ function CallFooterStoryWrapper({
           value={{
             supportsReactions: false,
             toggleRaisedHand: async () => Promise.resolve(),
-            sendReaction: async (reaction: ReactionOption) => Promise.resolve(),
+            sendReaction: async () => Promise.resolve(),
           }}
         >
-          <CallFooter vm={vm} />
+          <CallFooter vm={vm}>{children}</CallFooter>
         </ReactionsSenderContext>
       </div>
     </MediaDevicesContext>
@@ -101,8 +161,6 @@ const meta = {
     },
     toggleScreenSharing: fnArgType,
     openSettings: fnArgType,
-    toggleAudio: fnArgType,
-    toggleVideo: fnArgType,
     hangup: fnArgType,
   },
 } satisfies Meta<typeof CallFooterStoryWrapper>;
@@ -115,71 +173,34 @@ export const Default: Story = {
     showLogo: false,
     layout: "grid",
     setLayout: fn(),
-    audioEnabled: true,
-    audioBusy: false,
-    videoEnabled: true,
-    videoBusy: false,
+    withDevices: false,
     openSettings: fn(),
-    toggleAudio: fn(),
-    toggleVideo: fn(),
     toggleScreenSharing: fn(),
-    toggleBlur: fn(),
-    videoBlurEnabled: true,
     hangup: fn(),
-    buttonSize: "lg",
+    buttonSize: "md",
+    background: "solid",
     showFooter: true,
     hideControls: false,
     asOverlay: false,
     showModals: true,
     sharingScreen: false,
+    screenShareUnavailable: false,
     audioOutputSwitcher: undefined,
     reactionIdentifier: undefined,
     reactionData: undefined,
     debugTileLayout: false,
     tileStoreGeneration: undefined,
-    audioOptions: [],
-    audioOutputOptions: [],
-    videoOptions: [],
-    selectedAudio: undefined,
-    selectedAudioOutput: undefined,
-    selectedVideo: undefined,
-    selectAudioButtonOption: undefined,
-    selectAudioOutputOption: undefined,
-    selectVideoButtonOption: undefined,
   },
   parameters: {
     layout: "fullscreen",
   },
 };
 
-export const WithAudioAndVideoOptions: Story = {
-  ...Default,
-  args: {
-    ...Default.args,
-    audioEnabled: false,
-    videoEnabled: true,
-    audioOptions: [
-      { label: { type: "name", name: "Microphone 1" }, id: "1" },
-      { label: { type: "name", name: "Microphone 2" }, id: "2" },
-    ],
-    audioOutputOptions: [
-      { label: { type: "default", name: "Built-in Output" }, id: "default" },
-      { label: { type: "name", name: "Headset" }, id: "2" },
-    ],
-    videoOptions: [
-      { label: { type: "name", name: "Camera 1" }, id: "1" },
-      { label: { type: "name", name: "Camera 2" }, id: "2" },
-    ],
-    selectedAudio: "2",
-    selectedAudioOutput: "default",
-    selectedVideo: "1",
-  },
-};
-
 export const StaysWhileAMenuIsOpen: Story = {
   ...Default,
   args: {
-    ...WithAudioAndVideoOptions.args,
+    ...Default.args,
+    withDevices: true,
     // In a short window the footer overlays the call and hides itself.
     asOverlay: true,
     showFooter: true,
@@ -188,8 +209,11 @@ export const StaysWhileAMenuIsOpen: Story = {
     const footer = canvasElement.querySelector<HTMLElement>(
       '[data-testid="footer-container"]',
     )!;
-    await userEvent.click(
-      within(canvasElement).getByRole("button", { name: "Microphone" }),
+    // Open microphone menu once footer becomes interactive
+    await waitFor(async () =>
+      userEvent.click(
+        within(canvasElement).getByRole("button", { name: "Microphone" }),
+      ),
     );
     await expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
 
@@ -202,25 +226,6 @@ export const StaysWhileAMenuIsOpen: Story = {
   },
 };
 
-export const AudioBusy: Story = {
-  ...Default,
-  args: {
-    ...Default.args,
-    audioEnabled: true,
-    audioBusy: true,
-    videoEnabled: true,
-  },
-};
-
-export const VideoBusy: Story = {
-  ...Default,
-  args: {
-    ...Default.args,
-    audioEnabled: true,
-    videoEnabled: true,
-    videoBusy: true,
-  },
-};
 export const WithLogo: Story = {
   ...Default,
   args: {
@@ -229,45 +234,7 @@ export const WithLogo: Story = {
   },
 };
 
-export const AudioVideoEnabled: Story = {
-  ...Default,
-  args: {
-    ...Default.args,
-    audioEnabled: true,
-    videoEnabled: true,
-  },
-  play: async ({ args, canvasElement }) => {
-    const canvas = within(canvasElement);
-
-    const spotlightRadio = canvas.getByRole("radio", { name: "Spotlight" });
-    await userEvent.click(spotlightRadio);
-    await expect(args.setLayout).toHaveBeenCalledWith("spotlight");
-
-    const micButtonMute = canvas.getByRole("switch", {
-      name: "Mute microphone",
-    });
-    await userEvent.click(micButtonMute);
-    await expect(args.toggleAudio).toHaveBeenCalled();
-
-    const videoMuteButton = canvas.getByRole("switch", {
-      name: "Stop video",
-    });
-    await userEvent.click(videoMuteButton);
-    await expect(args.toggleVideo).toHaveBeenCalled();
-    const screenShare = canvas.getByRole("switch", {
-      name: "Share screen",
-    });
-    await userEvent.click(screenShare);
-    await expect(args.toggleScreenSharing).toHaveBeenCalled();
-    const endCall = canvas.getByRole("button", {
-      name: "End call",
-    });
-    await userEvent.click(endCall);
-    await expect(args.hangup).toHaveBeenCalled();
-  },
-};
-
-/** used to test switching to grid mode */
+/** Switching to grid, and the footer's own buttons, act. */
 export const SpotlightMode: Story = {
   ...Default,
   args: {
@@ -275,11 +242,14 @@ export const SpotlightMode: Story = {
     layout: "spotlight",
   },
   play: async ({ args, canvasElement }) => {
-    const canvas = within(canvasElement);
-
-    const spotlightRadio = canvas.getByRole("radio", { name: "Grid" });
-    await userEvent.click(spotlightRadio);
+    const canvas = within(canvasElement.parentElement!);
+    await userEvent.click(canvas.getByRole("button", { name: "Adjust view" }));
+    await userEvent.click(canvas.getByRole("menuitemradio", { name: "Grid" }));
     await expect(args.setLayout).toHaveBeenCalledWith("grid");
+    await userEvent.click(canvas.getByRole("switch", { name: "Share screen" }));
+    await expect(args.toggleScreenSharing).toHaveBeenCalled();
+    await userEvent.click(canvas.getByRole("button", { name: "End call" }));
+    await expect(args.hangup).toHaveBeenCalled();
   },
 };
 
@@ -310,37 +280,13 @@ export const Pip: Story = {
   ...Default,
   args: {
     ...Default.args,
-    buttonSize: "md",
     layout: null,
+    background: "transparent",
   },
-  play: async ({ args, canvasElement }) => {
-    const canvas = within(canvasElement);
-
+  play: async ({ canvasElement }) => {
     await expect(
-      canvas.queryByRole("radio", { name: "Spotlight" }),
+      within(canvasElement).queryByRole("button", { name: "Adjust view" }),
     ).not.toBeInTheDocument();
-
-    const micButtonMute = canvas.getByRole("switch", {
-      name: "Mute microphone",
-    });
-    await userEvent.click(micButtonMute);
-    await expect(args.toggleAudio).toHaveBeenCalled();
-
-    const videoMuteButton = canvas.getByRole("switch", {
-      name: "Stop video",
-    });
-    await userEvent.click(videoMuteButton);
-    await expect(args.toggleVideo).toHaveBeenCalled();
-    const screenShare = canvas.getByRole("switch", {
-      name: "Share screen",
-    });
-    await userEvent.click(screenShare);
-    await expect(args.toggleScreenSharing).toHaveBeenCalled();
-    const endCall = canvas.getByRole("button", {
-      name: "End call",
-    });
-    await userEvent.click(endCall);
-    await expect(args.hangup).toHaveBeenCalled();
   },
 };
 export const NoControlsWithLogo: Story = {
@@ -361,23 +307,12 @@ export const DebugData: Story = {
   },
 };
 
-export const UnavailableMediaDevices: Story = {
-  ...Default,
-  args: {
-    ...Default.args,
-    audioEnabled: false,
-    videoEnabled: false,
-    toggleAudio: undefined,
-    toggleVideo: undefined,
-    audioOutputSwitcher: undefined,
-  },
-};
-
 export const MobileLayout: Story = {
   ...Default,
   args: {
     ...Default.args,
     showLogo: false,
+    buttonSize: "lg",
 
     audioOutputSwitcher: { targetOutput: "speaker", switch: fn() },
   },
@@ -403,43 +338,13 @@ export const Lobby: Story = {
   },
 };
 
-export const LobbyMobile: Story = {
-  ...Default,
-  args: {
-    ...Default.args,
-    showLogo: false,
-
-    layout: null,
-    toggleScreenSharing: undefined,
-  },
-  globals: {
-    viewport: { value: "mobile2", isRotated: false },
-  },
-  parameters: {
-    ...Default.parameters,
-  },
-};
-
-export const LobbyRecentButton: Story = {
-  ...Default,
-  args: {
-    ...Default.args,
-    children: <Link>Back To Recents</Link>,
-    showLogo: false,
-    layout: null,
-    toggleScreenSharing: undefined,
-  },
-  parameters: {
-    ...Default.parameters,
-  },
-};
-
 export const LobbyRecentButtonMobile: Story = {
   ...Default,
   args: {
     ...Default.args,
     children: <Link>Back To Recents</Link>,
     showLogo: false,
+    buttonSize: "lg",
     layout: null,
     toggleScreenSharing: undefined,
   },
@@ -448,5 +353,57 @@ export const LobbyRecentButtonMobile: Story = {
   },
   parameters: {
     ...Default.parameters,
+  },
+};
+
+const screenShareExplanation =
+  "You can't share your screen while Low bandwidth mode is on. To turn it off, select Cancel on the Low bandwidth mode banner, or use Video settings.";
+
+/** The camera and screen share both held, each saying why. */
+export const LowBandwidthMode: Story = {
+  ...Default,
+  args: {
+    ...Default.args,
+    screenShareUnavailable: true,
+  },
+  play: async ({ args, canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(
+      canvas.getByRole("switch", { name: "Start video" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    await expectExplainsUnavailable(
+      canvas.getByRole("switch", { name: "Share screen" }),
+      screenShareExplanation,
+      args.toggleScreenSharing!,
+    );
+  },
+};
+
+export const LowBandwidthModeMobile: Story = {
+  ...LowBandwidthMode,
+  globals: {
+    viewport: { value: "mobile2", isRotated: false },
+  },
+  play: async ({ args, canvasElement }) => {
+    await expectExplainsUnavailable(
+      within(canvasElement).getByRole("switch", { name: "Share screen" }),
+      screenShareExplanation,
+      args.toggleScreenSharing!,
+      { touch: true },
+    );
+  },
+};
+
+/** Where no share can be started there is no button, and nothing to explain. */
+export const LowBandwidthModeWithoutScreenSharing: Story = {
+  ...LowBandwidthMode,
+  args: {
+    ...LowBandwidthMode.args,
+    toggleScreenSharing: undefined,
+  },
+  play: async ({ canvasElement }) => {
+    await expect(
+      within(canvasElement).queryByRole("switch", { name: "Share screen" }),
+    ).toBeNull();
   },
 };

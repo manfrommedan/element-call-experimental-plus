@@ -21,49 +21,52 @@ import {
   map,
   NEVER,
   type Observable,
-  of,
   switchMap,
 } from "rxjs";
 
+import { type EncryptionSystem } from "../../encryption";
+import { FailToStartLivekitConnection, toMatrixRTCError } from "../../errors";
 import {
   type LocalAudioMediaTrack,
+  type LocalMedia,
   type LocalVideoMediaTrack,
   type MediaSource,
   type PublishRequest,
 } from "../../media-api";
-import { type EncryptionSystem } from "../../encryption";
-import { FailToStartLivekitConnection, toMatrixRTCError } from "../../errors";
 import { type Behavior } from "../../reactive/Behavior";
 import {
   type Epoch,
   type ObservableScope,
 } from "../../reactive/ObservableScope";
-import { type LocalMediaBackend, MediaConnectionState } from "../api";
-import { type TransportLocator } from "./auth";
+import { type LocalMediaBackend } from "../api";
 import { type Connection } from "./Connection";
 import { type ConnectionMap } from "./ConnectionMap";
+import { livekitSources } from "./LivekitMediaTrack";
 import {
   createLocalLivekitMemberMedia,
   type ParticipantSource,
   participantSourcesEqual,
 } from "./LivekitMemberMedia";
-import { livekitSources } from "./LivekitMediaTrack";
 import { type DesiredMedia, Publisher } from "./Publisher";
-import { toMediaConnectionState } from "./connectionState";
 
 interface Props {
   scope: ObservableScope;
+  /** Holds the connection we publish on once the local transport is known. */
   connectionMap$: Behavior<Epoch<ConnectionMap>>;
-  /** The transport we publish on; null until the session has found it. */
-  localTransport$: Behavior<TransportLocator | null>;
   publish: PublishRequest[];
+  /** Tracks the host captured ahead of the join; the publisher takes them over. */
+  media?: LocalMedia;
   /** Read by the connection factory for the rooms it creates from now on. */
   audioOutputDeviceId$: BehaviorSubject<string | undefined>;
   encryptionSystem: EncryptionSystem;
   logger: Logger;
 }
 
-export interface LivekitLocalMedia extends LocalMediaBackend {
+export interface LivekitLocalMedia extends Omit<
+  LocalMediaBackend,
+  // The backend derives it from `connection$`, as it does for every member
+  "mediaConnection$"
+> {
   /** The connection the local member publishes on; the data channel sends on it. */
   connection$: Behavior<Connection | null>;
   setAudioOutputDeviceId(deviceId: string): Promise<void>;
@@ -77,8 +80,8 @@ export interface LivekitLocalMedia extends LocalMediaBackend {
 export function createLivekitLocalMedia({
   scope,
   connectionMap$,
-  localTransport$,
   publish: initialRequests,
+  media,
   audioOutputDeviceId$,
   encryptionSystem,
   logger: parentLogger,
@@ -86,20 +89,8 @@ export function createLivekitLocalMedia({
   const logger = parentLogger.getChild("[LocalMedia]");
 
   const connection$ = scope.behavior(
-    combineLatest(
-      [connectionMap$, localTransport$],
-      ({ value: connections }, transport) =>
-        transport && connections.getConnectionForTransport(transport),
-    ),
-  );
-
-  const connectionState$ = scope.behavior<MediaConnectionState | Error>(
-    connection$.pipe(
-      switchMap(
-        (connection) =>
-          connection?.state$.pipe(map(toMediaConnectionState)) ??
-          of(MediaConnectionState.Initialized),
-      ),
+    connectionMap$.pipe(
+      map(({ value: connections }) => connections.getPublisherConnection()),
     ),
   );
 
@@ -119,6 +110,7 @@ export function createLivekitLocalMedia({
       connection.livekitRoom,
       desired,
       logger.getChild(`[Publisher ${JSON.stringify(connection.transport)}]`),
+      media,
     );
     publisher$.next(publisher);
     return Promise.resolve(async (): Promise<void> => {
@@ -204,7 +196,6 @@ export function createLivekitLocalMedia({
 
   return {
     connection$,
-    connectionState$,
     tracks$,
     encryptionError$,
     setPublishing: (publish) => publishing$.next(publish),

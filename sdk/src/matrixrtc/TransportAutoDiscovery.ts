@@ -5,21 +5,21 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 import { type IClientWellKnown, type MatrixClient } from "matrix-js-sdk";
-import { type Transport } from "matrix-js-sdk/lib/matrixrtc";
 import { type Logger } from "matrix-js-sdk/lib/logger";
+import { type Transport } from "matrix-js-sdk/lib/matrixrtc";
 
 import { doNetworkOperationWithRetry } from "../utils/network";
 
 type TransportDiscoveryClient = Pick<
   MatrixClient,
-  "getDomain" | "_unstable_getRTCTransports"
+  "getDomain" | "getRTCTransports"
 >;
 
 export interface TransportAutoDiscoveryProps {
   client: TransportDiscoveryClient;
-  /** The transport type the media backend serves. */
-  transportType: string;
-  /** A transport to use when the homeserver advertises none of the type. */
+  /** The transport types we want to discover. Those are the ones, the local media backend supports. most preferred first. */
+  transportTypes: readonly string[];
+  /** A transport to use when the homeserver advertises none of the types. */
   fallbackTransport?: Transport;
   wellKnownFetcher?: (domain: string) => Promise<IClientWellKnown>;
   logger: Logger;
@@ -27,7 +27,7 @@ export interface TransportAutoDiscoveryProps {
 
 export class TransportAutoDiscovery {
   private readonly client: TransportDiscoveryClient;
-  private readonly transportType: string;
+  private readonly transportTypes: readonly string[];
   private readonly fallbackTransport: Transport | undefined;
   private readonly wellKnownFetcher:
     | ((domain: string) => Promise<IClientWellKnown>)
@@ -36,13 +36,13 @@ export class TransportAutoDiscovery {
 
   public constructor({
     client,
-    transportType,
+    transportTypes,
     fallbackTransport,
     wellKnownFetcher,
     logger,
   }: TransportAutoDiscoveryProps) {
     this.client = client;
-    this.transportType = transportType;
+    this.transportTypes = transportTypes;
     this.fallbackTransport = fallbackTransport;
     this.wellKnownFetcher = wellKnownFetcher;
     this.logger = logger.getChild("[TransportAutoDiscovery]");
@@ -75,24 +75,28 @@ export class TransportAutoDiscovery {
     return null;
   }
 
+  /**
+   * Fetches the first transport of the backend's most preferred type from the homeserver.
+   * This will not throw errors, but instead just log them and return null if the expected config is not found or malformed.
+   * @private
+   */
   private async tryBackendTransports(): Promise<Transport | null> {
     const client = this.client;
     this.logger.info("First try to use getRTCTransports end point ...");
     try {
       const transportList = await doNetworkOperationWithRetry(async () =>
-        client._unstable_getRTCTransports(),
+        client.getRTCTransports(),
       );
-      const first = transportList.find(
-        (transport) => transport.type === this.transportType,
-      );
-      if (first) {
-        return first;
-      } else {
-        this.logger.info(
-          `No ${this.transportType} transport found in getRTCTransports end point`,
-          transportList,
+      for (const type of this.transportTypes) {
+        const first = transportList.find(
+          (transport) => transport.type === type,
         );
+        if (first) return first;
       }
+      this.logger.info(
+        `No ${this.transportTypes.join(" or ")} transport found in getRTCTransports end point`,
+        transportList,
+      );
     } catch (ex) {
       this.logger.info(`Failed to use getRTCTransports end point: ${ex}`);
     }
@@ -108,15 +112,17 @@ export class TransportAutoDiscovery {
       const wellKnown = await fetcher(domain);
       const foci = wellKnown["org.matrix.msc4143.rtc_foci"];
       if (!Array.isArray(foci)) return null;
-      return (
-        foci.find(
+      for (const type of this.transportTypes) {
+        const first = foci.find(
           (transport): transport is Transport =>
             typeof transport === "object" &&
             transport !== null &&
             "type" in transport &&
-            transport.type === this.transportType,
-        ) ?? null
-      );
+            transport.type === type,
+        );
+        if (first) return first;
+      }
+      return null;
     } catch (ex) {
       this.logger.info(`Failed to read .well-known for ${domain}: ${ex}`);
       return null;

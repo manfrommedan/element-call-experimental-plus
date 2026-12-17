@@ -5,9 +5,10 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { describe, expect, it } from "vitest";
 import { VideoPresets, type VideoPreset } from "livekit-client";
+import { describe, expect, it } from "vitest";
 
+import { cameraCaptureResolution } from "../../config";
 import { buildLiveKitOptions } from "./livekitOptions";
 
 describe("buildLiveKitOptions", () => {
@@ -108,6 +109,33 @@ describe("buildLiveKitOptions", () => {
     }
   });
 
+  it.each([
+    undefined,
+    90,
+    180,
+    240,
+    360,
+    480,
+    540,
+    720,
+    1080,
+    1440,
+    2160,
+    4320,
+  ])(
+    "captures at what a lobby opens the camera at ahead of the join: %s",
+    (height) => {
+      const mediaQuality =
+        height === undefined
+          ? undefined
+          : { video: { max_resolution: height } };
+
+      expect(
+        buildLiveKitOptions(mediaQuality).videoCaptureDefaults?.resolution,
+      ).toMatchObject(cameraCaptureResolution(mediaQuality));
+    },
+  );
+
   it("screen share layers fall back to max_framerate, then 30", () => {
     const fromMax = buildLiveKitOptions({
       screen_share: {
@@ -169,9 +197,24 @@ describe("buildLiveKitOptions", () => {
     });
   });
 
-  it("does not include screenShareSimulcastLayers when not configured", () => {
+  it("sends one low screen share layer fit for Low bandwidth mode when not configured", () => {
     const opts = buildLiveKitOptions();
-    expect(opts.publishDefaults?.screenShareSimulcastLayers).toBeUndefined();
+    const layers = opts.publishDefaults?.screenShareSimulcastLayers;
+    expect(layers).toHaveLength(1);
+    expect(layers?.[0]).toMatchObject({
+      width: 960,
+      height: 540,
+      encoding: { maxBitrate: 625_000, maxFramerate: 15 },
+    });
+  });
+
+  it("keeps the low screen share layer when only the top encoding is configured", () => {
+    const opts = buildLiveKitOptions({
+      screen_share: { max_bitrate: 8_000_000, max_framerate: 60 },
+    });
+    expect(opts.publishDefaults?.screenShareSimulcastLayers).toEqual(
+      buildLiveKitOptions().publishDefaults?.screenShareSimulcastLayers,
+    );
   });
 
   it("backupCodec always uses stock VP8 720p encoding", () => {

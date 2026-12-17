@@ -5,9 +5,9 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { render } from "@testing-library/react";
 import { type FC } from "react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 // Importing the module installs window.controls, which is what the hook talks to.
 import "../controls";

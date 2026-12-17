@@ -9,8 +9,8 @@ import { type ReactNode } from "react";
 
 import { type PhoneVoiceLayout as PhoneVoiceLayoutModel } from "../state/layout-types.ts";
 import { type CallLayout } from "./CallLayout";
-import styles from "./PhoneVoiceLayout.module.css";
 import { useUpdateLayout } from "./Grid";
+import styles from "./PhoneVoiceLayout.module.css";
 
 export const makePhoneVoiceLayout: CallLayout<PhoneVoiceLayoutModel> = () => ({
   scrollingOnTop: false,

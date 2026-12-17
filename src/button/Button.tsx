@@ -5,14 +5,7 @@ Copyright 2026 Element Creations Ltd.
 SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
-import { type ComponentPropsWithoutRef, type FC } from "react";
-import classNames from "classnames";
-import { useTranslation } from "react-i18next";
-import {
-  Button as CpdButton,
-  IconButton,
-  Tooltip,
-} from "@vector-im/compound-web";
+
 import {
   MicOnSolidIcon,
   MicOffSolidIcon,
@@ -25,13 +18,33 @@ import {
   OverflowVerticalIcon,
   VolumeOnSolidIcon,
   VolumeOffSolidIcon,
+  SettingsSolidIcon,
+  GridIcon,
+  SpotlightViewIcon,
 } from "@vector-im/compound-design-tokens/assets/web/icons";
+import {
+  Button as CpdButton,
+  IconButton,
+  Tooltip,
+} from "@vector-im/compound-web";
+import classNames from "classnames";
+import {
+  cloneElement,
+  type ComponentProps,
+  type ComponentPropsWithoutRef,
+  type FC,
+  type ReactElement,
+  useId,
+  useState,
+} from "react";
+import { useTranslation } from "react-i18next";
 
-import styles from "./Button.module.css";
-import callFooterStyles from "../components/CallFooter.module.css";
 import { platform } from "../Platform";
+import { type LayoutMode } from "../state/LayoutSwitchViewModel";
+import { useAnnouncement } from "../useAnnouncement";
+import styles from "./Button.module.css";
 
-interface MicButtonProps extends ComponentPropsWithoutRef<"button"> {
+interface MicButtonProps extends ComponentProps<"button"> {
   enabled: boolean;
   busy?: boolean;
   size?: "md" | "lg";
@@ -63,15 +76,25 @@ export const MicButton: FC<MicButtonProps> = ({ enabled, busy, ...props }) => {
   );
 };
 
-interface VideoButtonProps extends ComponentPropsWithoutRef<"button"> {
+/**
+ * What a button does is unavailable for now, and why. The button stays
+ * reachable and says why on hover, focus and activation, instead of doing it.
+ */
+export interface Unavailable {
+  description: string;
+}
+
+interface VideoButtonProps extends ComponentProps<"button"> {
   enabled: boolean;
   busy?: boolean;
   size?: "md" | "lg";
+  unavailable?: Unavailable;
 }
 
 export const VideoButton: FC<VideoButtonProps> = ({
   enabled,
   busy,
+  unavailable,
   ...props
 }) => {
   const { t } = useTranslation();
@@ -85,7 +108,7 @@ export const VideoButton: FC<VideoButtonProps> = ({
     : t("start_video_button_label");
 
   return (
-    <Tooltip label={label}>
+    <UnavailableTooltip label={label} unavailable={unavailable}>
       <CpdButton
         iconOnly
         Icon={Icon}
@@ -99,17 +122,19 @@ export const VideoButton: FC<VideoButtonProps> = ({
         })}
         disabled={props.disabled || busy}
       />
-    </Tooltip>
+    </UnavailableTooltip>
   );
 };
 
 interface ShareScreenButtonProps extends ComponentPropsWithoutRef<"button"> {
   enabled: boolean;
   size: "md" | "lg";
+  unavailable?: Unavailable;
 }
 
 export const ShareScreenButton: FC<ShareScreenButtonProps> = ({
   enabled,
+  unavailable,
   ...props
 }) => {
   const { t } = useTranslation();
@@ -118,7 +143,7 @@ export const ShareScreenButton: FC<ShareScreenButtonProps> = ({
     : t("screenshare_button_label");
 
   return (
-    <Tooltip label={label}>
+    <UnavailableTooltip label={label} unavailable={unavailable}>
       <CpdButton
         iconOnly
         Icon={ShareScreenSolidIcon}
@@ -127,7 +152,68 @@ export const ShareScreenButton: FC<ShareScreenButtonProps> = ({
         aria-checked={enabled}
         {...props}
       />
-    </Tooltip>
+    </UnavailableTooltip>
+  );
+};
+
+interface UnavailableTooltipProps {
+  label: string;
+  unavailable: Unavailable | undefined;
+  children: ReactElement<ComponentPropsWithoutRef<"button">>;
+}
+
+/**
+ * The button's tooltip: its label, or while it is unavailable the reason.
+ * The button is then not disabled: a disabled button drops its clicks, and a
+ * tap is the only way a touch screen has to ask why.
+ */
+const UnavailableTooltip: FC<UnavailableTooltipProps> = ({
+  label,
+  unavailable,
+  children,
+}) => {
+  const descriptionId = useId();
+  const [open, setOpen] = useState(false);
+  const [liveRegion, announce] = useAnnouncement();
+  if (unavailable === undefined)
+    return <Tooltip label={label}>{children}</Tooltip>;
+
+  const { description } = unavailable;
+  // The hover and focus Compound gives a tooltip are off once it is
+  // controlled, which it has to be to open on a tap
+  const button = cloneElement(children, {
+    "aria-label": label,
+    "aria-disabled": true,
+    "aria-describedby": descriptionId,
+    disabled: undefined,
+    onClick: () => {
+      setOpen(true);
+      announce(description);
+    },
+    onPointerEnter: (e) => {
+      if (e.pointerType !== "touch") setOpen(true);
+    },
+    onPointerLeave: (e) => {
+      if (e.pointerType !== "touch") setOpen(false);
+    },
+    onFocus: () => setOpen(true),
+    onBlur: () => setOpen(false),
+  });
+  return (
+    <>
+      <Tooltip
+        description={description}
+        open={open}
+        onOpenChange={setOpen}
+        maxLines={4}
+      >
+        {button}
+      </Tooltip>
+      <span id={descriptionId} hidden>
+        {description}
+      </span>
+      {liveRegion}
+    </>
   );
 };
 
@@ -149,6 +235,7 @@ interface LoudspeakerButtonProps extends ComponentPropsWithoutRef<"button"> {
   size?: "md" | "lg";
   loudspeakerModeEnabled: boolean;
 }
+
 export const LoudspeakerButton: FC<LoudspeakerButtonProps> = ({
   loudspeakerModeEnabled,
   ...props
@@ -171,36 +258,37 @@ export const LoudspeakerButton: FC<LoudspeakerButtonProps> = ({
   );
 };
 
-function classNamesForScreenWidth(
-  className?: string,
-  forScreenWidth?: "wide" | "narrow",
-): string {
-  return classNames(className, {
-    [callFooterStyles.settingsOnlyShowWide]: forScreenWidth === "wide",
-    [callFooterStyles.settingsOnlyShowNarrow]: forScreenWidth === "narrow",
-  });
+interface LayoutSwitchButtonProps extends ComponentPropsWithoutRef<"button"> {
+  layout: LayoutMode;
 }
 
-interface SettingsIconButtonProps extends ComponentPropsWithoutRef<"button"> {
-  /** If this buttons should be setup to be used in the app bar */
-  showForScreenWidth?: "wide" | "narrow";
-  kind?: "secondary" | "primary";
-}
-export const SettingsIconButton: FC<SettingsIconButtonProps> = ({
-  showForScreenWidth,
-  className,
+export const LayoutSwitchButton: FC<LayoutSwitchButtonProps> = ({
+  layout,
   ...props
 }) => {
   const { t } = useTranslation();
-  const Icon =
-    platform === "android" ? OverflowVerticalIcon : OverflowHorizontalIcon;
+  return (
+    <Tooltip label={t("action.adjust_view")}>
+      <CpdButton
+        iconOnly
+        Icon={layout === "grid" ? GridIcon : SpotlightViewIcon}
+        kind="secondary"
+        {...props}
+      />
+    </Tooltip>
+  );
+};
+
+interface SettingsIconButtonProps extends ComponentPropsWithoutRef<"button"> {
+  kind?: "secondary" | "primary";
+}
+
+export const SettingsIconButton: FC<SettingsIconButtonProps> = (props) => {
+  const { t } = useTranslation();
   return (
     <Tooltip label={t("common.settings")}>
-      <IconButton
-        className={classNamesForScreenWidth(className, showForScreenWidth)}
-        {...props}
-      >
-        <Icon aria-hidden />
+      <IconButton {...props}>
+        <SettingsSolidIcon aria-hidden />
       </IconButton>
     </Tooltip>
   );
@@ -208,19 +296,13 @@ export const SettingsIconButton: FC<SettingsIconButtonProps> = ({
 
 interface SettingsButtonProps extends ComponentPropsWithoutRef<"button"> {
   size?: "md" | "lg";
-  /** If this buttons should be setup to be used in the app bar */
-  showForScreenWidth?: "wide" | "narrow";
 }
-export const SettingsButton: FC<SettingsButtonProps> = ({
-  showForScreenWidth,
-  className,
-  ...props
-}) => {
+
+export const SettingsButton: FC<SettingsButtonProps> = (props) => {
   const { t } = useTranslation();
   return (
     <Tooltip label={t("common.settings")}>
       <CpdButton
-        className={classNamesForScreenWidth(className, showForScreenWidth)}
         iconOnly
         Icon={
           platform === "android" ? OverflowVerticalIcon : OverflowHorizontalIcon

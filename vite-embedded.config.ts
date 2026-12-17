@@ -7,7 +7,7 @@ Please see LICENSE in the repository root for full details.
 
 import { defineConfig, mergeConfig } from "vite";
 
-import fullConfig from "./vite.config.ts";
+import fullConfig, { withoutMatrixCrypto } from "./vite.config.ts";
 
 const base = "./";
 
@@ -31,6 +31,7 @@ export default defineConfig((env) =>
         // debugging is unaffected.
         sourcemap: false,
       },
+      plugins: [withoutMatrixCrypto({ withoutStoreWorker: true })],
     }),
   ),
 );

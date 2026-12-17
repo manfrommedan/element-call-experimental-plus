@@ -5,15 +5,21 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { test } from "vitest";
+import EventEmitter from "events";
 import {
   EventType,
-  type IRoomTimelineData,
   MatrixEvent,
   type Room,
+  RoomEvent,
+  RoomStickyEventsEvent,
 } from "matrix-js-sdk";
-import { type RTCCallIntent } from "matrix-js-sdk/lib/matrixrtc";
+import {
+  RTC_CALL_INTENT_AUDIO,
+  RTC_CALL_INTENT_VIDEO,
+  type RTCCallIntent,
+} from "matrix-js-sdk/lib/matrixrtc";
 import { map, mergeMap, NEVER, type Observable, startWith } from "rxjs";
+import { expect, test } from "vitest";
 
 import { withTestScheduler } from "../../utils/test";
 import {
@@ -24,21 +30,24 @@ import {
   local,
   localRtcMember,
 } from "../../utils/test-fixtures";
+import { constant } from "../Behavior";
 import {
   type CallNotificationWrapper,
   createCallNotificationLifecycle$,
+  createReceivedDecline$,
   type RingAttempt,
 } from "./CallNotificationLifecycle";
-import { constant } from "../Behavior";
 
 function mockRingEvent(
   eventId: string,
   lifetimeMs: number | undefined,
   sender = local.userId,
+  legacyIntent?: string,
 ): CallNotificationWrapper {
   return {
     event_id: eventId,
     ...(lifetimeMs === undefined ? {} : { lifetime: lifetimeMs }),
+    ...(legacyIntent === undefined ? {} : { "m.call.intent": legacyIntent }),
     notification_type: "ring",
     sender,
   } as unknown as CallNotificationWrapper;
@@ -46,7 +55,7 @@ function mockRingEvent(
 
 const defaultProps = {
   memberUserIds$: constant<string[]>([]),
-  roomMemberUserIds$: constant([alice.userId]),
+  humanRoomMemberUserIds$: constant([alice.userId]),
   receivedDecline$: NEVER,
   options: {
     waitForCallPickup: true,
@@ -130,7 +139,25 @@ test("ring attempt times out after nobody joins", () => {
     });
 
     expectObservable(summarizeRingAttempts$(ringAttempts$)).toBe("-a 29ms A", {
-      a: { intent: "audio", recipient: alice.userId },
+      a: { intent: RTC_CALL_INTENT_AUDIO, recipient: alice.userId },
+      A: { outcome: "timeout" },
+    });
+  });
+});
+
+test("ring attempt maps the legacy intent on the notification to its stable value", () => {
+  withTestScheduler(({ scope, expectObservable, hot }) => {
+    const { ringAttempts$ } = createCallNotificationLifecycle$({
+      scope,
+      ...defaultProps,
+      memberUserIds$: constant<string[]>([]),
+      sentCallNotification$: hot("-a", {
+        a: mockRingEvent("$notif1", 30, local.userId, "video"),
+      }),
+    });
+
+    expectObservable(summarizeRingAttempts$(ringAttempts$)).toBe("-a 29ms A", {
+      a: { intent: RTC_CALL_INTENT_VIDEO, recipient: alice.userId },
       A: { outcome: "timeout" },
     });
   });
@@ -150,7 +177,7 @@ test("ring attempt is accepted once recipient joins", () => {
     });
 
     expectObservable(summarizeRingAttempts$(ringAttempts$)).toBe("-aA", {
-      a: { intent: "audio", recipient: alice.userId },
+      a: { intent: RTC_CALL_INTENT_AUDIO, recipient: alice.userId },
       A: { outcome: "accept" },
     });
   });
@@ -165,7 +192,11 @@ test("ring attempt is accepted when a different group member joins", () => {
       // named as the dialer's recipient, but bob is the one who actually
       // picks up. The ring is addressed to the room, so the dialling phase
       // must end when bob joins, not only when alice does.
-      roomMemberUserIds$: constant([alice.userId, bob.userId, local.userId]),
+      humanRoomMemberUserIds$: constant([
+        alice.userId,
+        bob.userId,
+        local.userId,
+      ]),
       memberUserIds$: scope.behavior(
         behavior("a-b", { a: [], b: [bobRtcMember.userId] }),
       ),
@@ -175,7 +206,7 @@ test("ring attempt is accepted when a different group member joins", () => {
     });
 
     expectObservable(summarizeRingAttempts$(ringAttempts$)).toBe("-aA", {
-      a: { intent: "audio", recipient: alice.userId },
+      a: { intent: RTC_CALL_INTENT_AUDIO, recipient: alice.userId },
       A: { outcome: "accept" },
     });
   });
@@ -193,7 +224,7 @@ test("ring attempt is immediately accepted if recipient is already joined", () =
     });
 
     expectObservable(summarizeRingAttempts$(ringAttempts$)).toBe("-(aA)", {
-      a: { intent: "audio", recipient: alice.userId },
+      a: { intent: RTC_CALL_INTENT_AUDIO, recipient: alice.userId },
       A: { outcome: "accept" },
     });
   });
@@ -208,27 +239,21 @@ test("ring attempt can be declined", () => {
         a: mockRingEvent("$notif1", 30),
       }),
       receivedDecline$: hot("--d", {
-        d: [
-          new MatrixEvent({
-            type: EventType.RTCDecline,
-            sender: alice.userId,
-            content: {
-              "m.relates_to": {
-                rel_type: "m.reference",
-                event_id: "$notif1",
-              },
+        d: new MatrixEvent({
+          type: EventType.RTCDecline,
+          sender: alice.userId,
+          content: {
+            "m.relates_to": {
+              rel_type: "m.reference",
+              event_id: "$notif1",
             },
-          }),
-          {} as Room,
-          undefined,
-          false,
-          {} as IRoomTimelineData,
-        ],
+          },
+        }),
       }),
     });
 
     expectObservable(summarizeRingAttempts$(ringAttempts$)).toBe("-aA", {
-      a: { intent: "audio", recipient: alice.userId },
+      a: { intent: RTC_CALL_INTENT_AUDIO, recipient: alice.userId },
       A: { outcome: "decline" },
     });
   });
@@ -243,27 +268,21 @@ test("ring attempt times out if recipient declines too late", () => {
         a: mockRingEvent("$notif1", 30),
       }),
       receivedDecline$: hot("100ms d", {
-        d: [
-          new MatrixEvent({
-            type: EventType.RTCDecline,
-            sender: alice.userId,
-            content: {
-              "m.relates_to": {
-                rel_type: "m.reference",
-                event_id: "$notif1",
-              },
+        d: new MatrixEvent({
+          type: EventType.RTCDecline,
+          sender: alice.userId,
+          content: {
+            "m.relates_to": {
+              rel_type: "m.reference",
+              event_id: "$notif1",
             },
-          }),
-          {} as Room,
-          undefined,
-          false,
-          {} as IRoomTimelineData,
-        ],
+          },
+        }),
       }),
     });
 
     expectObservable(summarizeRingAttempts$(ringAttempts$)).toBe("-a 29ms A", {
-      a: { intent: "audio", recipient: alice.userId },
+      a: { intent: RTC_CALL_INTENT_AUDIO, recipient: alice.userId },
       A: { outcome: "timeout" },
     });
   });
@@ -278,27 +297,21 @@ test("decline event relating to wrong event is ignored (times out)", () => {
         a: mockRingEvent("$notif1", 30),
       }),
       receivedDecline$: hot("--d", {
-        d: [
-          new MatrixEvent({
-            type: EventType.RTCDecline,
-            sender: alice.userId,
-            content: {
-              "m.relates_to": {
-                rel_type: "m.reference",
-                event_id: "$other", // <---- WRONG
-              },
+        d: new MatrixEvent({
+          type: EventType.RTCDecline,
+          sender: alice.userId,
+          content: {
+            "m.relates_to": {
+              rel_type: "m.reference",
+              event_id: "$other", // <---- WRONG
             },
-          }),
-          {} as Room,
-          undefined,
-          false,
-          {} as IRoomTimelineData,
-        ],
+          },
+        }),
       }),
     });
 
     expectObservable(summarizeRingAttempts$(ringAttempts$)).toBe("-a 29ms A", {
-      a: { intent: "audio", recipient: alice.userId },
+      a: { intent: RTC_CALL_INTENT_AUDIO, recipient: alice.userId },
       A: { outcome: "timeout" },
     });
   });
@@ -313,28 +326,61 @@ test("decline event from wrong sender is ignored (times out)", () => {
         a: mockRingEvent("$notif1", 30),
       }),
       receivedDecline$: hot("--d", {
-        d: [
-          new MatrixEvent({
-            type: EventType.RTCDecline,
-            sender: local.userId, // <---- WRONG
-            content: {
-              "m.relates_to": {
-                rel_type: "m.reference",
-                event_id: "$notif1",
-              },
+        d: new MatrixEvent({
+          type: EventType.RTCDecline,
+          sender: local.userId, // <---- WRONG
+          content: {
+            "m.relates_to": {
+              rel_type: "m.reference",
+              event_id: "$notif1",
             },
-          }),
-          {} as Room,
-          undefined,
-          false,
-          {} as IRoomTimelineData,
-        ],
+          },
+        }),
       }),
     });
 
     expectObservable(summarizeRingAttempts$(ringAttempts$)).toBe("-a 29ms A", {
-      a: { intent: "audio", recipient: alice.userId },
+      a: { intent: RTC_CALL_INTENT_AUDIO, recipient: alice.userId },
       A: { outcome: "timeout" },
     });
   });
+});
+
+test("declines are received from the timeline and the sticky section", () => {
+  const event = (eventId: string, type = EventType.RTCDecline): MatrixEvent =>
+    new MatrixEvent({ event_id: eventId, type, sender: alice.userId });
+  const room = Object.assign(new EventEmitter(), {
+    _unstable_getStickyEvents: () => [
+      event("$existing"),
+      event("$existingMembership", EventType.RTCMembership),
+    ],
+  });
+  const received: string[] = [];
+  const subscription = createReceivedDecline$(
+    room as unknown as Room,
+  ).subscribe((event) => received.push(event.getId()!));
+
+  const timelineArgs = [room, false, false, {}];
+  room.emit(RoomEvent.Timeline, event("$timeline"), ...timelineArgs);
+  room.emit(
+    RoomEvent.Timeline,
+    event("$message", EventType.RoomMessage),
+    ...timelineArgs,
+  );
+  // A gappy sync delivers the decline only in the sticky section
+  room.emit(RoomStickyEventsEvent.Update, [event("$sticky")], [], []);
+  room.emit(
+    RoomStickyEventsEvent.Update,
+    [],
+    [{ previous: event("$old"), current: event("$replacement") }],
+    [event("$removed")],
+  );
+  subscription.unsubscribe();
+
+  expect(received).toEqual([
+    "$existing",
+    "$timeline",
+    "$sticky",
+    "$replacement",
+  ]);
 });

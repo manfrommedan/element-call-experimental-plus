@@ -7,36 +7,34 @@ Please see LICENSE in the repository root for full details.
 */
 
 import {
+  type BackendConnection,
   type Behavior,
   constant,
   E2eeType,
   type LocalRTCMember,
-  type ParticipationState,
   type RTCParticipation,
   type MatrixRTCMode,
+  MediaConnectionState,
   type ObservableScope,
   type RemoteRTCMember,
 } from "@element-hq/matrixrtc-sdk";
-import { SyncState } from "matrix-js-sdk/lib/sync";
-import { BehaviorSubject, map, of, switchMap } from "rxjs";
+import EventEmitter from "events";
 import {
   ClientEvent,
   KnownMembership,
+  type MatrixEvent,
   type RoomMember,
   type MatrixClient,
+  UNSTABLE_ELEMENT_FUNCTIONAL_USERS,
 } from "matrix-js-sdk";
-import EventEmitter from "events";
-
 import type { CallMembership } from "matrix-js-sdk/lib/matrixrtc";
+import { SyncState } from "matrix-js-sdk/lib/sync";
+import { BehaviorSubject, map, of, switchMap } from "rxjs";
+
 import { type RaisedHandInfo, type ReactionInfo } from "../../reactions";
 import {
-  type CallViewModel,
-  createCallViewModel$,
-  type CallViewModelOptions,
-} from "./CallViewModel";
-import { createSentCallNotification$ } from "./CallNotificationLifecycle";
-import {
   mockConfig,
+  mockLiveTimeline,
   mockMatrixRoom,
   mockMatrixRoomMember,
   mockRTCParticipation,
@@ -60,6 +58,15 @@ import {
   localRtcMember,
 } from "../../utils/test-fixtures";
 import { type MediaDevices } from "../MediaDevices";
+import {
+  createSentCallNotification$,
+  observeSentCallNotification$,
+} from "./CallNotificationLifecycle";
+import {
+  type CallViewModel,
+  createCallViewModel$,
+  type CallViewModelOptions,
+} from "./CallViewModel";
 
 mockConfig({
   livekit: { livekit_service_url: "http://my-default-service-url.com" },
@@ -79,6 +86,8 @@ export interface CallViewModelInputs {
   remoteParticipants$: Behavior<Participant[]>;
   rtcMembers$: Behavior<Partial<CallMembership>[]>;
   roomMembers: RoomMember[];
+  /** The user IDs the room marks as functional members (bots). */
+  functionalMembers: string[];
   /** Whether the local transport is connected. */
   connected$: Behavior<boolean>;
   speaking: Map<Participant, Behavior<boolean>>;
@@ -86,7 +95,7 @@ export interface CallViewModelInputs {
   sharingScreen: Map<Participant, Behavior<boolean>>;
   mediaDevices: MediaDevices;
   initialSyncState: SyncState;
-  windowSize$: Behavior<{ width: number; height: number }>;
+  viewSize$: Behavior<{ width: number; height: number }>;
 }
 
 export const localParticipant: Participant = { identity: "" };
@@ -105,13 +114,14 @@ export function withCallViewModel(mode: MatrixRTCMode) {
         dave,
         daveRTL,
       ],
+      functionalMembers = [],
       connected$ = constant(true),
       speaking = new Map(),
       videoEnabled = new Map(),
       sharingScreen = new Map(),
       mediaDevices = mockMediaDevices({}),
       initialSyncState = SyncState.Syncing,
-      windowSize$ = constant({ width: 1000, height: 800 }),
+      viewSize$ = constant({ width: 1000, height: 800 }),
     }: Partial<CallViewModelInputs> = {},
     continuation: (
       vm: CallViewModel,
@@ -150,8 +160,16 @@ export function withCallViewModel(mode: MatrixRTCMode) {
         }
       })() as Partial<MatrixClient> as MatrixClient,
       getMembers: () => roomMembers,
-      getMembersWithMembership: (membership: KnownMembership) =>
+      getMembersWithMembership: (membership: string) =>
         membership === KnownMembership.Join ? roomMembers : [],
+      getLiveTimeline: mockLiveTimeline((type, stateKey) =>
+        UNSTABLE_ELEMENT_FUNCTIONAL_USERS.matches(type) && stateKey === ""
+          ? ({
+              getContent: () => ({ service_members: functionalMembers }),
+            } as Partial<MatrixEvent> as MatrixEvent)
+          : null,
+      ),
+      _unstable_getStickyEvents: () => [],
     });
     const rtcSession = new MockRTCSession(room, []).withMemberships(
       rtcMembers$,
@@ -228,6 +246,23 @@ export function withCallViewModel(mode: MatrixRTCMode) {
         ),
       ),
     );
+    // The participation's state says nothing about the media: a drop shows on
+    // the local member's connection alone
+    const localConnection$ = scope.behavior(
+      connected$.pipe(
+        map((connected): BackendConnection => ({
+          transport: {
+            type: "livekit",
+            livekit_service_url: "http://my-default-service-url.com",
+          },
+          serverName: "example.org",
+          state: connected
+            ? MediaConnectionState.Connected
+            : MediaConnectionState.Reconnecting,
+          resolved: undefined,
+        })),
+      ),
+    );
     const localMember$ = scope.behavior<LocalRTCMember | null>(
       rtcMembers$.pipe(
         map((memberships) =>
@@ -239,7 +274,7 @@ export function withCallViewModel(mode: MatrixRTCMode) {
             ? mockRTCMember(true, {
                 membership: localRtcMember,
                 roomMember: carol,
-                transportUrl: "http://my-default-service-url.com",
+                mediaConnection$: localConnection$,
                 tracks$: tracksOf(scope, localParticipant),
               })
             : null,
@@ -249,15 +284,6 @@ export function withCallViewModel(mode: MatrixRTCMode) {
     const rtcParticipation = mockRTCParticipation(scope, {
       localMember$,
       remoteMembers$,
-      state$: scope.behavior(
-        connected$.pipe(
-          map((connected): ParticipationState =>
-            connected
-              ? { kind: "connected" }
-              : { kind: "reconnecting", reason: "media" },
-          ),
-        ),
-      ),
     });
     const muteStates = mockMuteStates();
     const raisedHands$ = new BehaviorSubject<Record<string, RaisedHandInfo>>(
@@ -267,22 +293,25 @@ export function withCallViewModel(mode: MatrixRTCMode) {
 
     const vm = createCallViewModel$(
       scope,
-      rtcParticipation,
-      room,
-      mediaDevices,
-      muteStates,
       {
+        rtcParticipation,
+        matrixRoom: room,
+        client: room.client,
+        mediaDevices,
+        muteStates,
         encryptionSystem: { kind: E2eeType.PER_PARTICIPANT },
+        viewSize$,
+        handsRaisedSubject$: raisedHands$,
+        reactionsSubject$: reactions$,
+      },
+      {
         autoLeaveWhenOthersLeft: false,
         sentCallNotification$: createSentCallNotification$(
           scope,
-          rtcSession.asMockedSession(),
+          observeSentCallNotification$(rtcSession.asMockedSession()),
         ),
-        windowSize$,
         ...options,
       },
-      raisedHands$,
-      reactions$,
     );
     void mode;
 

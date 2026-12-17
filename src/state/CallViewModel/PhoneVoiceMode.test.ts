@@ -10,7 +10,6 @@ Please see LICENSE in the repository root for full details.
 // `phoneVoiceLayout` option the host opts in with, plus the Platform mock the
 // floating-window cases need.
 
-import { afterEach, describe, test, vi } from "vitest";
 import {
   combineLatest,
   distinctUntilChanged,
@@ -21,6 +20,7 @@ import {
   switchMap,
   type Observable,
 } from "rxjs";
+import { afterEach, describe, test, vi } from "vitest";
 
 vi.mock("rxjs", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -42,6 +42,9 @@ vi.mock("../../e2ee/matrixKeyProvider");
 import { initializeWidget } from "../../widget";
 initializeWidget();
 
+import { MatrixRTCSessionEvent } from "matrix-js-sdk/lib/matrixrtc";
+
+import { MatrixRTCMode } from "../../config/ConfigOptions";
 import { mockRemoteParticipant, withTestScheduler } from "../../utils/test";
 import {
   alice,
@@ -57,11 +60,9 @@ import {
   localRtcMember,
 } from "../../utils/test-fixtures";
 import { constant } from "../Behavior";
-import { withCallViewModel as withCallViewModelInMode } from "./CallViewModelTestUtils";
-import { MatrixRTCMode } from "../../config/ConfigOptions";
 import { type Layout } from "../layout-types";
-import { MatrixRTCSessionEvent } from "matrix-js-sdk/lib/matrixrtc";
 import { type CallNotificationWrapper } from "./CallNotificationLifecycle";
+import { withCallViewModel as withCallViewModelInMode } from "./CallViewModelTestUtils";
 
 // The same stand-in the other CallViewModel tests keep locally; there is no shared one.
 function mockRingEvent(
@@ -82,13 +83,15 @@ function mockRingEvent(
 function spotlightIds$(layout$: Observable<Layout>): Observable<string> {
   return layout$.pipe(
     switchMap((l) =>
-      l.type === "phone-voice" ||
-      l.type === "spotlight-expanded" ||
-      l.type === "spotlight-landscape"
+      l.type === "phone-voice" || l.type === "spotlight-expanded"
         ? l.spotlight.media$.pipe(
             map((media) => media.map((vm) => vm.id).join(", ")),
           )
-        : of(l.type),
+        : l.type === "spotlight-landscape"
+          ? l.spotlight.vm.media$.pipe(
+              map((media) => media.map((vm) => vm.id).join(", ")),
+            )
+          : of(l.type),
     ),
     distinctUntilChanged(),
   );
@@ -99,7 +102,7 @@ function places$(layout$: Observable<Layout>): Observable<string> {
     switchMap((l) =>
       l.type === "spotlight-landscape"
         ? combineLatest(
-            [l.spotlight.media$, ...l.grid.map((vm) => vm.media$)],
+            [l.spotlight.vm.media$, ...l.grid.map((vm) => vm.media$)],
             (spotlight, ...grid) =>
               `big: ${spotlight.map((vm) => vm.id).join(", ")} | column: ${grid
                 .map((vm) => vm.id)
@@ -164,7 +167,7 @@ describe.each([[MatrixRTCMode.Compatibility], [MatrixRTCMode.Matrix_2_0]])(
             remoteParticipants$: constant([aliceParticipant]),
             rtcMembers$: constant([localRtcMember, aliceRtcMember]),
             // Upright first, then turned on its side.
-            windowSize$: behavior("ab", {
+            viewSize$: behavior("ab", {
               a: { width: 360, height: 800 },
               b: { width: 800, height: 360 },
             }),
@@ -188,7 +191,7 @@ describe.each([[MatrixRTCMode.Compatibility], [MatrixRTCMode.Matrix_2_0]])(
             remoteParticipants$: constant([aliceParticipant]),
             rtcMembers$: constant([localRtcMember, aliceRtcMember]),
             // Upright, then turned on its side and left there.
-            windowSize$: behavior("ab", {
+            viewSize$: behavior("ab", {
               a: { width: 360, height: 800 },
               b: { width: 800, height: 360 },
             }),
@@ -224,7 +227,7 @@ describe.each([[MatrixRTCMode.Compatibility], [MatrixRTCMode.Matrix_2_0]])(
           {
             remoteParticipants$: constant([aliceParticipant]),
             rtcMembers$: constant([localRtcMember, aliceRtcMember]),
-            windowSize$: behavior("a", { a: { width: 800, height: 360 } }),
+            viewSize$: behavior("a", { a: { width: 800, height: 360 } }),
           },
           (vm) => {
             schedule("t", {
@@ -256,7 +259,7 @@ describe.each([[MatrixRTCMode.Compatibility], [MatrixRTCMode.Matrix_2_0]])(
               aliceRtcMember,
               bobRtcMember,
             ]),
-            windowSize$: behavior("a", { a: { width: 800, height: 360 } }),
+            viewSize$: behavior("a", { a: { width: 800, height: 360 } }),
           },
           (vm) => {
             schedule("-t", {
@@ -288,7 +291,7 @@ describe.each([[MatrixRTCMode.Compatibility], [MatrixRTCMode.Matrix_2_0]])(
         withCallViewModel(
           {
             roomMembers: [alice, local], // A direct call, nobody has picked up yet
-            windowSize$: behavior("a", { a: { width: 800, height: 360 } }),
+            viewSize$: behavior("a", { a: { width: 800, height: 360 } }),
           },
           (vm, rtcSession) => {
             schedule("nt", {
@@ -330,7 +333,7 @@ describe.each([[MatrixRTCMode.Compatibility], [MatrixRTCMode.Matrix_2_0]])(
             // upstream falls back to a grid, whose only tile is yours.
             remoteParticipants$: constant([]),
             rtcMembers$: constant([localRtcMember]),
-            windowSize$: behavior("a", { a: { width: 360, height: 800 } }),
+            viewSize$: behavior("a", { a: { width: 360, height: 800 } }),
           },
           (vm) => {
             expectObservable(
@@ -351,7 +354,7 @@ describe.each([[MatrixRTCMode.Compatibility], [MatrixRTCMode.Matrix_2_0]])(
           {
             remoteParticipants$: constant([]),
             rtcMembers$: constant([localRtcMember]),
-            windowSize$: behavior("a", { a: { width: 360, height: 800 } }),
+            viewSize$: behavior("a", { a: { width: 360, height: 800 } }),
           },
           (vm) => {
             // The same call the test above starts from. None of the dialler's rules may reach it.
@@ -374,7 +377,7 @@ describe.each([[MatrixRTCMode.Compatibility], [MatrixRTCMode.Matrix_2_0]])(
             remoteParticipants$: constant([aliceParticipant]),
             rtcMembers$: constant([localRtcMember, aliceRtcMember]),
             // Small enough to be the picture-in-picture window the host puts in the corner.
-            windowSize$: behavior("a", { a: { width: 300, height: 200 } }),
+            viewSize$: behavior("a", { a: { width: 300, height: 200 } }),
           },
           (vm) => {
             // A row of controls built for a phone does not fit a window this size, and taps do not
@@ -392,7 +395,7 @@ describe.each([[MatrixRTCMode.Compatibility], [MatrixRTCMode.Matrix_2_0]])(
         withCallViewModel(
           {
             roomMembers: [alice, local],
-            windowSize$: behavior("a", { a: { width: 300, height: 200 } }),
+            viewSize$: behavior("a", { a: { width: 300, height: 200 } }),
           },
           (vm, rtcSession) => {
             schedule("n", {
@@ -423,7 +426,7 @@ describe.each([[MatrixRTCMode.Compatibility], [MatrixRTCMode.Matrix_2_0]])(
             // In the call on your own, as when a room is called and nobody has joined yet.
             remoteParticipants$: constant([]),
             rtcMembers$: constant([localRtcMember]),
-            windowSize$: behavior("a", { a: { width: 360, height: 800 } }),
+            viewSize$: behavior("a", { a: { width: 360, height: 800 } }),
           },
           (vm) => {
             expectObservable(spotlightIds$(vm.layout$)).toBe("a", {
@@ -444,7 +447,7 @@ describe.each([[MatrixRTCMode.Compatibility], [MatrixRTCMode.Matrix_2_0]])(
             roomMembers: [alice, bob, local],
             remoteParticipants$: constant([]),
             rtcMembers$: constant([localRtcMember]),
-            windowSize$: behavior("a", { a: { width: 360, height: 800 } }),
+            viewSize$: behavior("a", { a: { width: 360, height: 800 } }),
           },
           (vm, rtcSession) => {
             schedule("n", {
@@ -473,7 +476,7 @@ describe.each([[MatrixRTCMode.Compatibility], [MatrixRTCMode.Matrix_2_0]])(
             rtcMembers$: constant([localRtcMember, aliceRtcMember]),
             // Phone-sized, so the layout underneath is the edge-to-edge one-on-one one whose
             // controls a tap would normally swallow. A dialer never hides the hang-up button.
-            windowSize$: behavior("a", { a: { width: 380, height: 700 } }),
+            viewSize$: behavior("a", { a: { width: 380, height: 700 } }),
           },
           (vm) => {
             schedule("-t", { t: () => vm.tapScreen() });

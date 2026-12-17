@@ -5,31 +5,36 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
-import { render, waitFor, screen } from "@testing-library/react";
+import {
+  authenticateWithTransport,
+  type BackendConnection,
+  MatrixRTCMode,
+  MediaConnectionState,
+} from "@element-hq/matrixrtc-sdk";
+import type * as MatrixRTCSdk from "@element-hq/matrixrtc-sdk";
+import { fireEvent, render, waitFor, screen } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { TooltipProvider } from "@vector-im/compound-web";
-
 import type { MatrixClient } from "matrix-js-sdk";
+import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
+
+import { LeaveToHomeProvider } from "../LeaveToHomeContext";
+import { GroupCallErrorBoundary } from "../room/GroupCallErrorBoundary";
+import { createStaticViewModel } from "../state/ViewModel";
+import { ElementCallError, ErrorCode } from "../utils/errors";
+import { exampleTransport, mockConfig } from "../utils/test";
 import {
   DeveloperSettingsTab,
   type DeveloperSettingsSnapshot,
-  type TransportInfo,
+  type MediaConnectionInfo,
 } from "./DeveloperSettingsTab";
 import { outOfCallDeveloperSettingsTabViewModel } from "./DeveloperSettingsTabViewModel";
-import { createStaticViewModel } from "../state/ViewModel";
 import {
   customTransport as customTransportSetting,
+  duplicateTiles as duplicateTilesSetting,
   enableExtendedLivekitLogs as enableExtendedLivekitLogsSetting,
   matrixRTCMode as matrixRTCModeSetting,
 } from "./settings";
-import {
-  authenticateWithTransport,
-  constant,
-  MatrixRTCMode,
-} from "@element-hq/matrixrtc-sdk";
-import type * as MatrixRTCSdk from "@element-hq/matrixrtc-sdk";
-import { exampleTransport, mockConfig } from "../utils/test";
 
 // Mock url params hook to avoid environment-dependent snapshot churn.
 vi.mock("../UrlParams", () => ({
@@ -48,21 +53,21 @@ vi.mock("@element-hq/matrixrtc-sdk", async (importOriginal) => ({
   }),
 }));
 
-/** A transport the panel shows, as the client would hand it out. */
-function mockTransport(
+/** A connection the panel shows, as the participation would hand it out. */
+function mockConnection(
   url: string,
   local: boolean,
+  state: BackendConnection["state"],
   resolved?: { url: string; roomAlias: string; identity: string },
-): TransportInfo {
+  serverName = "example.org",
+): MediaConnectionInfo {
   return {
     local,
-    transport: {
-      type: "livekit",
-      id: url,
-      raw: { type: "livekit", livekit_service_url: url },
-      resolved$: constant(
-        resolved && { type: "livekit", token: "secret", ...resolved },
-      ),
+    connection: {
+      transport: { type: "livekit", livekit_service_url: url },
+      serverName,
+      state,
+      resolved: resolved && { type: "livekit", token: "secret", ...resolved },
     },
   };
 }
@@ -98,20 +103,29 @@ describe("DeveloperSettingsTab", () => {
   it("renders and matches snapshot", async () => {
     const client = createMockMatrixClient();
 
-    const transports = [
-      mockTransport("https://local-sfu.example.org/jwt", true, {
-        url: "wss://local-sfu.example.org",
-        roomAlias: "TestAlias",
-        identity: "localParticipantIdentity",
-      }),
-      mockTransport("https://remote-sfu.example.org/jwt", false),
+    const mediaConnections = [
+      mockConnection(
+        "https://local-sfu.example.org/jwt",
+        true,
+        MediaConnectionState.Connected,
+        {
+          url: "wss://local-sfu.example.org",
+          roomAlias: "TestAlias",
+          identity: "localParticipantIdentity",
+        },
+      ),
+      mockConnection(
+        "https://remote-sfu.example.org/jwt",
+        false,
+        MediaConnectionState.Uninitialized,
+      ),
     ];
 
     const { container } = render(
       <DeveloperSettingsTab
         client={client}
         roomId={"#room:example.org"}
-        transports={transports}
+        mediaConnections={mediaConnections}
         env={{ MY_MOCK_ENV: 10, ENV: "test" } as unknown as ImportMetaEnv}
         vm={outOfCallDeveloperSettingsTabViewModel}
       />,
@@ -124,6 +138,42 @@ describe("DeveloperSettingsTab", () => {
     );
 
     expect(container).toMatchSnapshot();
+  });
+
+  it("shows two connections to the same transport, told apart by their server name", async () => {
+    const client = createMockMatrixClient();
+    const url = "https://sfu.example.org/jwt";
+    const consoleError = vi.spyOn(console, "error");
+
+    render(
+      <DeveloperSettingsTab
+        client={client}
+        mediaConnections={[
+          mockConnection(url, true, MediaConnectionState.Connected),
+          mockConnection(
+            url,
+            false,
+            MediaConnectionState.Connecting,
+            undefined,
+            "other.org",
+          ),
+        ]}
+        env={{} as unknown as ImportMetaEnv}
+        vm={outOfCallDeveloperSettingsTabViewModel}
+      />,
+    );
+    await waitFor(() =>
+      expect(client.doesServerSupportUnstableFeature).toHaveBeenCalled(),
+    );
+
+    expect(screen.getAllByText(new RegExp(url))).toHaveLength(2);
+    expect(screen.getByText(/"serverName": "example.org"/)).toBeInTheDocument();
+    expect(screen.getByText(/"serverName": "other.org"/)).toBeInTheDocument();
+    const keyWarnings = consoleError.mock.calls.filter(([message]) =>
+      String(message).includes("same key"),
+    );
+    consoleError.mockRestore();
+    expect(keyWarnings).toEqual([]);
   });
   describe("custom transport", () => {
     afterEach(() => {
@@ -278,6 +328,35 @@ describe("DeveloperSettingsTab", () => {
     });
   });
 
+  describe("duplicate tiles", () => {
+    afterEach(() => {
+      duplicateTilesSetting.setValue(0);
+    });
+
+    it("sets the number of tile copies, ignoring negative numbers", async () => {
+      const user = userEvent.setup();
+      render(
+        <TooltipProvider>
+          <DeveloperSettingsTab
+            client={createMockMatrixClient()}
+            env={{} as unknown as ImportMetaEnv}
+            vm={outOfCallDeveloperSettingsTabViewModel}
+          />
+        </TooltipProvider>,
+      );
+      const input = screen.getByRole("spinbutton", {
+        name: "Number of additional tile copies per participant",
+      });
+
+      await user.clear(input);
+      await user.type(input, "3");
+      expect(duplicateTilesSetting.getValue()).toBe(3);
+
+      fireEvent.change(input, { target: { value: "-1" } });
+      expect(duplicateTilesSetting.getValue()).toBe(3);
+    });
+  });
+
   describe("enable extended livekit logs", () => {
     afterEach(() => {
       enableExtendedLivekitLogsSetting.setValue(false);
@@ -422,6 +501,54 @@ describe("DeveloperSettingsTab", () => {
         expect(checkedValue).toBeChecked();
       },
     );
+
+    it("shows the compatibility fallback when matrix_2_0 is forced but the homeserver lacks sticky events", async () => {
+      mockConfig({ matrix_rtc_mode: MatrixRTCMode.Matrix_2_0 });
+      const client = createMockMatrixClient();
+      vi.mocked(client.doesServerSupportUnstableFeature).mockResolvedValue(
+        false,
+      );
+
+      render(
+        <TooltipProvider>
+          <DeveloperSettingsTab
+            client={client}
+            env={{} as unknown as ImportMetaEnv}
+            vm={outOfCallDeveloperSettingsTabViewModel}
+          />
+        </TooltipProvider>,
+      );
+
+      expect(
+        await screen.findByText(/calls fall back to compatibility mode/),
+      ).toBeInTheDocument();
+      const radios = getModeRadios();
+      expect(radios.compatibility).toBeChecked();
+      expect(radios.matrix20).not.toBeChecked();
+    });
+
+    it("shows no fallback when matrix_2_0 is forced and the homeserver has sticky events", async () => {
+      mockConfig({ matrix_rtc_mode: MatrixRTCMode.Matrix_2_0 });
+      const client = createMockMatrixClient();
+
+      render(
+        <TooltipProvider>
+          <DeveloperSettingsTab
+            client={client}
+            env={{} as unknown as ImportMetaEnv}
+            vm={outOfCallDeveloperSettingsTabViewModel}
+          />
+        </TooltipProvider>,
+      );
+
+      await waitFor(() =>
+        expect(client.doesServerSupportUnstableFeature).toHaveBeenCalled(),
+      );
+      expect(
+        screen.queryByText(/calls fall back to compatibility mode/),
+      ).toBeNull();
+      expect(getModeRadios().matrix20).toBeChecked();
+    });
   });
 
   describe("KeyRotationStatus", () => {
@@ -429,6 +556,7 @@ describe("DeveloperSettingsTab", () => {
       const client = createMockMatrixClient();
       const vm = createStaticViewModel<DeveloperSettingsSnapshot>({
         keyRotation: { suppressed: false, participantCount: 5 },
+        lowBandwidthMode: null,
       });
 
       render(
@@ -452,6 +580,7 @@ describe("DeveloperSettingsTab", () => {
       const client = createMockMatrixClient();
       const vm = createStaticViewModel<DeveloperSettingsSnapshot>({
         keyRotation: { suppressed: true, participantCount: 50 },
+        lowBandwidthMode: null,
       });
 
       render(
@@ -491,6 +620,40 @@ describe("DeveloperSettingsTab", () => {
           screen.queryByText(/Media key rotation:/),
         ).not.toBeInTheDocument(),
       );
+    });
+  });
+  describe("throw test error", () => {
+    it("throws an ElementCallError that the error boundary shows", async () => {
+      const user = userEvent.setup();
+      const client = createMockMatrixClient();
+      const onError = vi.fn();
+
+      render(
+        <LeaveToHomeProvider value={vi.fn()}>
+          <GroupCallErrorBoundary
+            onError={onError}
+            recoveryActionHandler={vi.fn()}
+          >
+            <TooltipProvider>
+              <DeveloperSettingsTab
+                client={client}
+                env={{} as unknown as ImportMetaEnv}
+                vm={outOfCallDeveloperSettingsTabViewModel}
+              />
+            </TooltipProvider>
+          </GroupCallErrorBoundary>
+        </LeaveToHomeProvider>,
+      );
+
+      await user.click(
+        screen.getByRole("button", { name: "Throw test error" }),
+      );
+
+      expect(await screen.findByText("Something went wrong")).toBeVisible();
+      expect(onError).toHaveBeenCalledOnce();
+      const error = onError.mock.calls[0][0] as unknown;
+      expect(error).toBeInstanceOf(ElementCallError);
+      expect((error as ElementCallError).code).toBe(ErrorCode.UNKNOWN_ERROR);
     });
   });
 });

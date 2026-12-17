@@ -6,14 +6,15 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
+import { pickBy } from "lodash-es";
+import { logger } from "matrix-js-sdk/lib/logger";
+import { RTC_CALL_INTENT_AUDIO } from "matrix-js-sdk/lib/matrixrtc";
 import { createContext, use, useMemo } from "react";
 import { useLocation } from "react-router-dom";
-import { logger } from "matrix-js-sdk/lib/logger";
-import { pickBy } from "lodash-es";
 
 import { Config } from "./config/Config";
-import { type EncryptionSystem } from "./e2ee/sharedKeyManagement";
 import { E2eeType } from "./e2ee/e2eeType";
+import { type EncryptionSystem } from "./e2ee/sharedKeyManagement";
 import {
   BackgroundStyle,
   configurationForIntent,
@@ -387,7 +388,7 @@ export const computeUrlParams = (search = "", hash = ""): UrlParams => {
   // Rust SDK has no JOIN_EXISTING_VOICE / START_CALL_VOICE intent yet, so
   // phoneVoiceLayout=true is the authoritative voice-call signal for groups.
   if (merged.phoneVoiceLayout === true) {
-    merged.callIntent = "audio";
+    merged.callIntent = RTC_CALL_INTENT_AUDIO;
   }
 
   return merged;

@@ -5,6 +5,13 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
+import CheckIcon from "@vector-im/compound-design-tokens/assets/web/icons/check";
+import HeadphonesSolidIcon from "@vector-im/compound-design-tokens/assets/web/icons/headphones-solid";
+import VoiceCallIcon from "@vector-im/compound-design-tokens/assets/web/icons/voice-call";
+import VolumeOnSolidIcon from "@vector-im/compound-design-tokens/assets/web/icons/volume-on-solid";
+import { Button as CpdButton, Tooltip } from "@vector-im/compound-web";
+import classNames from "classnames";
+import { type TFunction } from "i18next";
 import {
   type FC,
   type ReactNode,
@@ -15,24 +22,17 @@ import {
   useRef,
   useState,
 } from "react";
-import classNames from "classnames";
-import { useBehavior } from "../useBehavior";
-import { type TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { Button as CpdButton, Tooltip } from "@vector-im/compound-web";
-import CheckIcon from "@vector-im/compound-design-tokens/assets/web/icons/check";
-import HeadphonesSolidIcon from "@vector-im/compound-design-tokens/assets/web/icons/headphones-solid";
-import VoiceCallIcon from "@vector-im/compound-design-tokens/assets/web/icons/voice-call";
-import VolumeOnSolidIcon from "@vector-im/compound-design-tokens/assets/web/icons/volume-on-solid";
 
 import { EndCallButton, MicButton, VideoButton } from "../button/Button";
 import { ReactionToggleButton } from "../button/ReactionToggleButton";
-import { type CallViewModel } from "../state/CallViewModel/CallViewModel";
-import { LayoutSwitch } from "../room/LayoutSwitch";
-import { type AudioOutputDeviceLabel } from "../state/MediaDevices";
-import { type MuteStates } from "../state/MuteStates";
 import { useMediaDevices } from "../MediaDevicesContext";
 import { Modal } from "../Modal";
+import { LayoutSwitch } from "../room/LayoutSwitch";
+import { type CallViewModel } from "../state/CallViewModel/CallViewModel";
+import { type AudioOutputDeviceLabel } from "../state/MediaDevices";
+import { type MuteStates } from "../state/MuteStates";
+import { useBehavior } from "../useBehavior";
 import styles from "./VoiceFooter.module.css";
 
 // Cap so a denied CAMERA permission doesn't leave the spinner stuck.
@@ -273,7 +273,6 @@ const AudioOutputPicker: FC<AudioOutputPickerProps> = ({
       title={t("voice_layout.audio_output_picker_title", "Audio output")}
       open={open}
       onDismiss={onDismiss}
-      hideHeader
     >
       <div className={styles.outputList} role="listbox">
         {outputs.map((output) => (

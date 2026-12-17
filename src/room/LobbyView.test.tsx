@@ -5,49 +5,64 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  type Behavior,
+  constant,
+  type LocalMedia,
+} from "@element-hq/matrixrtc-sdk";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { of } from "rxjs";
-import { LeaveToHomeProvider } from "../LeaveToHomeContext";
-import { TooltipProvider } from "@vector-im/compound-web";
-import { type MatrixClient } from "matrix-js-sdk";
-import { axe } from "vitest-axe";
 import {
   ArrowLeftIcon,
   ChevronLeftIcon,
 } from "@vector-im/compound-design-tokens/assets/web/icons";
+import { TooltipProvider } from "@vector-im/compound-web";
+import { type MatrixClient } from "matrix-js-sdk";
+import { of } from "rxjs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { axe } from "vitest-axe";
 
-import { LobbyView } from "./LobbyView";
+import { AppBar } from "../AppBar";
 import { E2eeType } from "../e2ee/e2eeType";
+import { type EncryptionSystem } from "../e2ee/sharedKeyManagement";
+import headerStyles from "../Header.module.css";
+import { LeaveToHomeProvider } from "../LeaveToHomeContext";
+import { MediaDevicesContext } from "../MediaDevicesContext";
+import { type BackgroundEffectsState } from "../state/BackgroundEffects";
+import { type MediaDevices } from "../state/MediaDevices";
 import {
   mockMediaDevices,
   mockMuteStates,
   restoreAudioCapture,
   stubAudioCapture,
 } from "../utils/test";
-import { type MediaDevices } from "../state/MediaDevices";
-import { MediaDevicesContext } from "../MediaDevicesContext";
-import { type ProcessorState } from "../tracks/TrackProcessorContext";
-import { type EncryptionSystem } from "../e2ee/sharedKeyManagement";
+import { LobbyView } from "./LobbyView";
 import lobbyStyles from "./LobbyView.module.css";
-import headerStyles from "../Header.module.css";
-import { AppBar } from "../AppBar";
 
 // Somewhere to go home to, so that the lobby offers the way back
 const leaveToHome = vi.fn();
 
-vi.mock("@livekit/components-react", () => ({
-  usePreviewTracks: (): unknown[] => [],
+// One instance: the view keys an effect on it
+const processorState$ = vi.hoisted(() => ({ current: undefined as unknown }));
+vi.mock("../tracks/BackgroundEffectsContext", () => ({
+  useBackgroundEffectsState$: (): Behavior<BackgroundEffectsState> =>
+    (processorState$.current ??= constant({
+      supported: false,
+      processor: undefined,
+    })) as Behavior<BackgroundEffectsState>,
 }));
 
-vi.mock("../tracks/TrackProcessorContext", () => ({
-  useTrackProcessor: (): ProcessorState => ({
-    supported: false,
-    processor: undefined,
-  }),
-  useTrackProcessorSync: (): void => {},
-}));
+// Media that opens no device: the view is what is under test
+function fakeLocalMedia(): LocalMedia {
+  return {
+    requests: [],
+    tracks$: constant([]),
+    capture: vi.fn(async () => Promise.resolve([])),
+    release: vi.fn(),
+    stop: vi.fn(),
+    takeTracks: () => new Map(),
+  };
+}
 
 vi.mock("react-use-measure", () => ({
   default: (): [() => void, object] => [(): void => {}, {}],
@@ -76,7 +91,6 @@ const matrixInfo = {
   avatarUrl: "",
   roomId: "!room:example.org",
   roomName: "Test Room",
-  roomAlias: null,
   roomAvatar: null,
   e2eeSystem: { kind: E2eeType.NONE } satisfies EncryptionSystem,
 };
@@ -95,6 +109,7 @@ function renderLobbyView(
     <LobbyView
       client={mockClient}
       matrixInfo={matrixInfo}
+      media={fakeLocalMedia()}
       muteStates={muteStates}
       onEnter={() => {}}
       confineToRoom={false}

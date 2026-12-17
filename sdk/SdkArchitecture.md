@@ -10,8 +10,7 @@ interface.
 Element Call becomes one consumer of it: `CallViewModel` keeps what makes a session
 a _call_ (ringing, auto-leave, layout, sounds, reactions, settings, the host
 bridge) and takes everything else from the client. The dependency direction is
-therefore `Element Call → sdk`, never the reverse. What moved out of Element
-Call's `src/` to get there is listed in [`SdkMigration.md`](./SdkMigration.md).
+therefore `Element Call → sdk`, never the reverse.
 
 ## The architecture
 
@@ -26,10 +25,11 @@ Call's `src/` to get there is listed in [`SdkMigration.md`](./SdkMigration.md).
 │   public API, all Behaviors:                                                 │
 │     join() leave() state$                                                    │
 │     localMember$ remoteMembers$ memberCount$ sendData() data$                │
-│     keyRotationSuppressed$ connectedTransports$                              │
+│     keyRotationSuppressed$ mediaConnections$                                 │
 │                                                                              │
 │   per member    RTCMember   { id userId deviceId membership$ displayName$    │
-│                               avatarUrl$ transport$ tracks$ encryptionError$ }│
+│                               avatarUrl$ mediaConnection$ tracks$            │
+│                               encryptionError$ }                             │
 │   per track     MediaTrack  { source kind muted$ encrypted stats$ attach() } │
 │                                                                              │
 │  ┌───────────────────────────┐  MediaBackend   ┌───────────────────────────┐ │
@@ -46,8 +46,8 @@ Call's `src/` to get there is listed in [`SdkMigration.md`](./SdkMigration.md).
 │  │   transport (homeserver)  │ ◀─ tracks$,     │   local published,        │ │
 │  │ membership state machine  │ encryptionError$│   remote subscribed       │ │
 │  │   (LocalMembership)       │ local.publish,  │ Publisher: local tracks,  │ │
-│  │ transport registry        │   setPublishing▶│   upstream paused until   │ │
-│  │   (TransportMetadata)     │ ◀─ connections$ │   joined                  │ │
+│  │ member → its connection   │   setPublishing▶│   upstream paused until   │ │
+│  │   (BackendConnection)     │ ◀─ connections$ │   joined                  │ │
 │  │ data packet → member      │ ◀─ data$        │ LivekitMemberMedia:       │ │
 │  │                           │                 │   participant → tracks    │ │
 │  └───────────────────────────┘                 └───────────────────────────┘ │
@@ -121,15 +121,23 @@ LiveKit participants.
 The session discovers the transport from the homeserver and the backend prepares
 it, both before `join()`, so that the membership can name it and the first frames
 go out as soon as the state event is sent. Preparing is the backend's own
-business: for LiveKit the token exchange for the publisher connection, and the
-probe that decides whether the service that issued the token can take over the
-delayed leave, which picks the delayed leave timings the join uses. The join
-waits for the publisher to hold its token, so that the LiveKit room exists
+business: for LiveKit the token exchange for the publisher connection, and
+with it whether that service can take over the delayed leave (assumed for a homeserver,
+probed for a JWT service), which picks the delayed leave timings the join uses. The
+join waits for the publisher to hold its token, so that the LiveKit room exists
 before a subscriber, who lacks the permission to create it, asks for a token
-of its own. Until `join()` the tracks exist but their upstream is paused: a host
-can show a preview without anyone hearing it. The upstream flows exactly while the
-membership is `joined`: a sync outage pauses it, and `leave()` pauses it for good
-and sends the leave.
+of its own. The tracks are created once the membership is `joined`, with their
+upstream paused until then. A lobby that wants them earlier captures them with
+`createLocalMedia`, on the browser's devices alone so that any backend fits, and
+hands the media to `join()` as `publish`: the tracks are moved, not shared — they
+leave the lobby's `tracks$`, their objects are finished, and the backend
+publishes the very same device tracks and the processor already running on them,
+so nothing is captured or initialised again at the join. Given the media quality
+the join is given, it opens the camera at the resolution the backend captures
+at, so that a join through a lobby publishes what a join without one does. The
+upstream flows
+exactly while the membership is `joined`: a sync outage pauses it, and `leave()`
+pauses it for good and sends the leave.
 
 ## Vocabulary
 
@@ -138,18 +146,18 @@ participation split in
 [`client-into-slot-session-split-plan.md`](./client-into-slot-session-split-plan.md);
 the sections below still describe `MatrixRTCClient` until that lands.
 
-| Word                        | Meaning here                                                                                                                                                                                                                                           | Elsewhere                                                                                                   |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| slot                        | an `RTCSlot`: the namespace in a room that memberships join into, `application` plus `id`. It exists while the room does, with nobody in it too. Holds `members$`, its open or closed `status$`, and `join()`                                          | the js-sdk `MatrixRTCSession` is one per slot; the MSC4143 slot event                                       |
-| participation               | an `RTCParticipation`: the span between our `join()` of a slot and our `leave()`. Holds the connection and its `state$`, `localMember$`, `remoteMembers$`, the connected transports and the data channel. Made by `slot.join()`, never reused          | "session" is not used here, because in the js-sdk it means the slot                                         |
-| member                      | an `RTCMember`: one membership in a slot with what the SDK derives from it, `rtcBackendIdentity`, `userId`, `deviceId`, `memberId`, `displayName$`, `avatarUrl$`, `transport$` and `applicationData$`. No media. What the slot hands out in `members$` | the js-sdk `CallMembership` behind it, which never leaves the SDK; Element Call's old "matrixLivekitMember" |
-| local member, remote member | `LocalRTCMember` and `RemoteRTCMember`: an `RTCMember` plus its `MemberMedia`, which only a participation can carry. The local one's tracks carry the controls. What the participation hands out in `localMember$` and `remoteMembers$`                | LiveKit `LocalParticipant` and `RemoteParticipant`, which never leave the SDK                               |
-| media                       | a `MemberMedia`: what a member sends once it has arrived on its transport, `tracks$`, null while waiting, and `encryptionError$` beside it. The media backend supplies exactly these two fields per member                                             | Element Call's `MediaViewModel` is a view of it                                                             |
-| track                       | a `MediaTrack`: one publication of a member, audio or video, with `source`, `kind`, `id` and the behaviors on it. `LocalAudioMediaTrack` and `LocalVideoMediaTrack` add the controls over our own                                                      | LiveKit `TrackPublication` and `Track`, which never leave the SDK                                           |
-| publish request             | a `PublishRequest`: a source, where to capture it from and how to encode it. Given at the join in `publish`, or later to `publish` on the participation                                                                                                |                                                                                                             |
-| attach, detach              | handing a `<video>` or `<audio>` element to a track and taking it back. The SDK owns the stream and the observers on the element                                                                                                                       | LiveKit `Track.attach`                                                                                      |
-| transport                   | an `RTCTransport`: where media is exchanged, a LiveKit service url today. Carries the raw js-sdk `Transport` from the membership and, in `resolved$`, what the backend fetched to connect to it                                                        | MSC4143 "focus"                                                                                             |
-| media backend               | a `MediaBackend`: what carries the media, behind `sdk/src/media-backend/api.ts`. One per participation, chosen with `backend` in the join options; LiveKit under `sdk/src/media-backend/livekit/` is the one that exists                               | "SFU", a LiveKit room, a peer connection                                                                    |
+| Word                        | Meaning here                                                                                                                                                                                                                                                                   | Elsewhere                                                                                                   |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| slot                        | an `RTCSlot`: the namespace in a room that memberships join into, `application` plus `id`. It exists while the room does, with nobody in it too. Holds `members$`, its open or closed `status$`, and `join()`                                                                  | the js-sdk `MatrixRTCSession` is one per slot; the MSC4143 slot event                                       |
+| participation               | an `RTCParticipation`: the span between our `join()` of a slot and our `leave()`. Holds the connection and its `state$`, `localMember$`, `remoteMembers$`, the connected transports and the data channel. Made by `slot.join()`, never reused                                  | "session" is not used here, because in the js-sdk it means the slot                                         |
+| member                      | an `RTCMember`: one membership in a slot with what the SDK derives from it, `rtcBackendIdentity`, `userId`, `deviceId`, `memberId`, `matrixEventId$`, `displayName$`, `avatarUrl$`, `mediaConnection$` and `applicationData$`. No media. What the slot hands out in `members$` | the js-sdk `CallMembership` behind it, which never leaves the SDK; Element Call's old "matrixLivekitMember" |
+| local member, remote member | `LocalRTCMember` and `RemoteRTCMember`: an `RTCMember` plus its `MemberMedia`, which only a participation can carry. The local one's tracks carry the controls. What the participation hands out in `localMember$` and `remoteMembers$`                                        | LiveKit `LocalParticipant` and `RemoteParticipant`, which never leave the SDK                               |
+| media                       | a `MemberMedia`: what a member sends once it has arrived on its transport, `tracks$`, null while waiting, and `encryptionError$` beside it. The media backend supplies exactly these two fields per member                                                                     | Element Call's `MediaViewModel` is a view of it                                                             |
+| track                       | a `MediaTrack`: one publication of a member, audio or video, with `source`, `kind`, `id` and the behaviors on it. `LocalAudioMediaTrack` and `LocalVideoMediaTrack` add the controls over our own                                                                              | LiveKit `TrackPublication` and `Track`, which never leave the SDK                                           |
+| publish request             | a `PublishRequest`: a source, where to capture it from and how to encode it. Given at the join in `publish`, or later to `publish` on the participation                                                                                                                        |                                                                                                             |
+| attach, detach              | handing a `<video>` or `<audio>` element to a track and taking it back. The SDK owns the stream and the observers on the element                                                                                                                                               | LiveKit `Track.attach`                                                                                      |
+| transport                   | an `RTCTransport`: where media is exchanged, a LiveKit service url today. Carries the raw js-sdk `Transport` from the membership and, in `resolved$`, what the backend fetched to connect to it                                                                                | MSC4143 "focus"                                                                                             |
+| media backend               | a `MediaBackend`: what carries the media, behind `sdk/src/media-backend/api.ts`. One per participation, chosen with `backend` in the join options; LiveKit under `sdk/src/media-backend/livekit/` is the one that exists                                                       | "SFU", a LiveKit room, a peer connection                                                                    |
 
 Names use `RTC` in capitals, as the js-sdk does: `RTCSlot`, `RTCParticipation`,
 `RTCMember`, `matrixRTCMode`.
@@ -221,6 +229,8 @@ export interface MatrixRTCClientOptions {
   timings?: Partial<SessionTimings>;
   /** Limits on what is published; LiveKit's defaults otherwise. */
   mediaQuality?: MediaQuality;
+  /** Whether remote video is received from the first connection on; true when left out. */
+  receiveVideo?: boolean;
   /** Use this transport instead of asking the homeserver. */
   transport?: Transport;
   /** Use this transport when the homeserver advertises none of the backend's type. */
@@ -278,14 +288,12 @@ export function createMatrixRTCClient(
 /** The homeserver link that is down, in the order they depend on each other. */
 export type MatrixDisconnectReason = "sync" | "membership" | "probablyLeft";
 
-/** Why the participation is not connected: the first failing link, in dependency order. */
-export type DisconnectReason = MatrixDisconnectReason | "media";
-
+/** The MatrixRTC state of the participation. Media is read off a `BackendConnection`. */
 export type ParticipationState =
   | { kind: "waitingForTransport" }
   | { kind: "connecting" }
   | { kind: "connected" }
-  | { kind: "reconnecting"; reason: DisconnectReason }
+  | { kind: "reconnecting"; reason: MatrixDisconnectReason }
   /** A failed publication is not fatal: the member can still receive, so it stays on the local member's media. */
   | { kind: "failed"; error: MatrixRTCError }
   /** `leave()` was called. Terminal. */
@@ -322,12 +330,8 @@ export interface MatrixRTCClient {
    */
   keyRotationSuppressed$: Behavior<boolean>;
 
-  /**
-   * Transports the client currently holds a live connection to. The
-   * connections themselves stay internal; this is what a developer panel
-   * needs.
-   */
-  connectedTransports$: Behavior<TransportMetadata[]>;
+  /** Every media connection the participation holds, whatever its state. */
+  mediaConnections$: Behavior<BackendConnection[]>;
 
   /**
    * Plays the members' audio on this device from now on. Rejects where the
@@ -335,6 +339,15 @@ export interface MatrixRTCClient {
    * the browser's choice, never calls it.
    */
   setAudioOutputDeviceId(deviceId: string): Promise<void>;
+
+  /**
+   * Which remote video is received, on every transport, including transports
+   * connected later and after a reconnection:
+   * - true (the default): every remote video, in full.
+   * - false: no remote camera; screen shares at their lowest layer.
+   * Audio is always received.
+   */
+  setReceiveVideo(receive: boolean): void;
 
   /**
    * Sends a short text to every member on the local transport, over a
@@ -363,17 +376,19 @@ export interface DataMessage {
 `state$` is two state machines, one per box in the diagram, combined by one pure
 function. `LocalMembership` knows only the Matrix side: `waitingForTransport`,
 `joining`, `joined`, `reconnecting` with a `MatrixDisconnectReason`, `failed`,
-`left`. The client folds the local media connection in: `joined` with the media
-up is `connected`, a media drop after that is `reconnecting: "media"`, a
-connection error is `failed`. Each step is computed in priority order from the
-previous state, so `left` and `failed` absorb everything after them, and
-`reconnecting` is only ever reached from `connected`; a membership that drops
-before the media ever came up stays `connecting`. One reason, not a set, because
-the links are a chain: without sync the membership is unknowable, and the media
-is worth little while the Matrix side is down, so the first broken link in that
-order is what a host shows and what Element Call's analytics count. A failed
-publication is not in here at all: the member can still receive, so it stays on
-the local member's media.
+`left`. `state$` is that MatrixRTC state, with `joining` named `connecting` and
+`joined` named `connected`, and the local media connection touches it in one
+place only: a connection error is `failed`, after which the membership is still
+in the room until `leave()`. Whether the media is up, has ever been up or has
+dropped is not in here: a host reads it off the local member's
+`mediaConnection$`, as Element Call does for its reconnecting toast and
+analytics. Each step is computed in priority order from the previous state, so
+`left` and `failed` absorb everything after them, and `reconnecting` is only
+ever reached from `connected`. One reason, not a set, because
+the links are a chain: without sync the membership is unknowable, so the first
+broken link in that order is what a host shows. A failed publication is not in
+here at all: the member can still receive, so it stays on the local member's
+media.
 
 ### Members
 
@@ -418,8 +433,12 @@ export interface RTCMember {
    */
   displayName$: Behavior<string>;
   avatarUrl$: Behavior<string | undefined>;
-  /** Which transport this member is on; undefined when the membership names none. */
-  transport$: Behavior<TransportMetadata | undefined>;
+  /**
+   * The media connection to the transport this member is on; undefined when
+   * the membership names none. `Uninitialized` with nothing resolved until the
+   * backend holds a connection for the transport.
+   */
+  mediaConnection$: Behavior<BackendConnection | undefined>;
   /**
    * The member's tracks, in publication order, once it has shown up on its
    * transport; null until then ("waiting for media"). An entry stays the same
@@ -461,31 +480,28 @@ export interface LocalRTCMember extends RTCMember {
 import { type Transport } from "matrix-js-sdk/lib/matrixrtc";
 
 /**
- * One transport advertised in a membership. Transport independent: `type` and
- * `id` are all the SDK needs; `raw` and `resolved$` are there for a
- * backend-specific developer panel and for connection diagnostics. One object
- * per transport, however many memberships name it.
+ * The media connection to one transport: how a host reads whether media
+ * flows, which `ParticipationState` does not say.
  */
-export interface TransportMetadata {
-  /** `"livekit"` today. */
-  type: string;
-  /** Stable key, unique per transport in the session: the raw transport, serialised with sorted keys. */
-  id: string;
-  /** The transport object as it appears in the membership, e.g. `{ type, livekit_service_url }`. */
-  raw: Transport;
+export interface BackendConnection {
+  /** The transport as it appears in memberships, e.g. `{ type, livekit_service_url }`. */
+  transport: Transport;
+  /** The homeserver that operates the transport; two connections may differ only in this. */
+  serverName: string;
+  /** `Uninitialized` while the backend holds no connection for the transport. */
+  state: MediaConnectionState | Error;
   /**
-   * What the backend had to fetch before it could connect. Undefined until
-   * the connection has resolved it, and again after the connection stops or
-   * fails. The local transport resolves before the join, since the membership
-   * needs it; remote ones when their connection starts.
+   * What the backend fetched to connect. Undefined until it has, and again
+   * after the connection stops. The local transport resolves before the join,
+   * since the membership needs it; remote ones when their connection starts.
    */
-  resolved$: Behavior<ResolvedTransport | undefined>;
+  resolved: ResolvedTransport | undefined;
 }
 
 export type ResolvedTransport =
   | {
       type: "livekit";
-      /** The SFU websocket url, as opposed to the JWT service url in `raw`. */
+      /** The SFU websocket url, as opposed to the JWT service url in `transport`. */
       url: string;
       /** A secret: fit for a developer panel, never for a log line. */
       token: string;
@@ -538,20 +554,26 @@ backend is handed the whole session's view and gives back media:
 type MemberMediaFields = Pick<RTCMember, "tracks$" | "encryptionError$">;
 
 export interface MediaBackend {
-  readonly transportType: string; // "livekit"
+  readonly transportTypes: readonly string[]; // ["m.livekit", "livekit"]
   /** Authenticate with the transport the client found; the probe for delegation runs here. */
   prepareLocalTransport(
     transport: Transport,
   ): Promise<{ canDelegateDelayedLeave: boolean }>;
   /** Hand over the delayed leave, each time the membership manager has a new delay id. */
   delegateDelayedLeave(delayId: string): Promise<void>;
-  readonly local: LocalMediaBackend; // tracks$ encryptionError$ connectionState$ setPublishing publishError$ publish unpublish
-  /** A remote member's media; also how the backend learns which transports to connect to. */
+  readonly local: LocalMediaBackend; // tracks$ encryptionError$ mediaConnection$ setPublishing publishError$ publish unpublish
+  /**
+   * A remote member's media and the connection that carries it; also how the
+   * backend learns which transports to connect to.
+   */
   mediaFor$(
     scope: ObservableScope,
     membership$: Behavior<RTCMembership>,
-  ): MemberMediaFields;
-  readonly connections$: Behavior<BackendConnection[]>; // transport, state, resolved; diagnostics
+  ): {
+    media: MemberMediaFields;
+    connection$: Behavior<BackendConnection | undefined>;
+  };
+  readonly connections$: Behavior<BackendConnection[]>; // transport, serverName, state, resolved
   sendData(topic: string, text: string): Promise<void>;
   readonly data$: Observable<DataPacket>;
 }
@@ -563,10 +585,20 @@ LiveKit backend only, a last resort of another member's SFU that lets us
 publish (`findRemotePublishLivekitTransport`, wired in by `RTCParticipation` rather
 than by the backend interface, since it is an MSC4195 matter), the membership
 state machine in `LocalMembership.ts` and its combination with
-`local.connectionState$` into `state$`, the choice of delayed leave timings,
-mapping a data packet's sender to a member, and the transport registry, which keys on the raw
-transport serialised with sorted keys and derives `connectedTransports$` and each
-`TransportMetadata.resolved$` from `connections$`.
+the state of `local.mediaConnection$` into `state$`, the choice of delayed leave timings,
+and mapping a data packet's sender to a member.
+
+A member's `mediaConnection$` has two sources. The slot builds it from the
+membership alone: the membership's transport, `Uninitialized`, nothing resolved.
+That is all a slot member ever has, and it is what the backend reads the
+transport from. A participation's local and remote members carry the backend's
+connection in its place, the one `mediaFor$` returns beside the media, which is
+the very entry of `connections$`: a host tells by identity which connection is
+whose. `mediaFor$` hands back undefined while the backend holds no connection
+for the member's transport, and the participation keeps the slot's
+uninitialized one on the member until it does. The backend does the matching
+because one connection may serve transports that differ as written: our own
+membership carries a `livekit_alias` that the publisher connection's does not.
 
 The backend's context carries no Matrix client and no membership list. A backend
 that needs the client takes a `Pick` of exactly what it calls in its own options
@@ -581,32 +613,58 @@ without one, LiveKit is built from the LiveKit-flavoured client options.
 
 A LiveKit transport comes in three shapes while MSC4195 settles: an SFU `url`,
 a JWT service `livekit_service_url`, or both. `media-backend/livekit/auth/`
-fronts the two flows and chooses between them per connection, from the shape
-and from the role we take on the transport:
+fronts the two flows and chooses between them from the shape, preferring the
+client-server API wherever the transport names a `url`:
 
-| Transport                  | Publisher                                  | Subscriber                                                                                                             |
-| -------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `url` only                 | client-server API `get_token`, no fallback | client-server API `get_token`, no fallback                                                                             |
-| `livekit_service_url` only | JWT service `/sfu/get` (legacy identity)   | JWT service `/get_token` (hashed identity)                                                                             |
-| both                       | JWT service `/sfu/get` (legacy identity)   | client-server API, falling back to the JWT service `/get_token` where the homeserver, or a widget host, has no MSC4195 |
+| Transport                  | Publisher                                                        | Subscriber                                                         |
+| -------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `url` only                 | client-server API `get_token`, no fallback                       | client-server API `get_token`, no fallback                         |
+| `livekit_service_url` only | JWT service `/sfu/get` (legacy identity)                         | JWT service `/get_token` (hashed identity)                         |
+| both                       | client-server API, else JWT service `/sfu/get` (legacy identity) | client-server API, else JWT service `/get_token` (hashed identity) |
 
-A publisher on a transport with a service URL keeps the legacy
-`<user_id>:<device_id>` identity, because clients predating MSC4195 match a
-membership against that and nothing else; a subscriber is matched by nobody and
-takes the more private hashed identity. A publisher never falls back: a
-homeserver that advertises a `url` without implementing MSC4195 is misconfigured
-and fails with `NoMatrix2AuthorizationService`, so the admin hears about it.
-The MatrixRTC mode plays no part in the choice. The delayed leave is delegated
-through the same flow that issued the publisher's token, so that the identity
-the service watches for on the SFU is the one we publish under, and the
-delegation probe before the join asks only that service.
+A member whose transport names both is matched against either identity (since
+Element Call 0.28.1), so a publisher may take either flow. On the JWT service
+a publisher uses `/sfu/get`, the only endpoint that assigns the legacy
+`<user_id>:<device_id>` identity. A subscriber is matched by nobody and takes
+the hashed one.
+
+The JWT service stands in only where our homeserver has no MSC4195 endpoints.
+A homeserver that has them advertises a `url`, so whether the API is usable is
+read off our own transport: `prepareLocalTransport` stores it with the local
+transport, and it is the one input, next to a transport's shape, to
+`chooseAuthFlow`. Where ours names only a JWT service, transports naming both
+go through that service from the start.
+
+A homeserver may advertise a `url` and still lack the endpoints, as may a
+widget host. A token request is then answered with a 404, `M_NOT_FOUND` or
+`M_UNRECOGNIZED` (`isCsApiUnavailable`) and fails with
+`NoMatrix2AuthorizationService`, which the publisher connection reports to
+the backend before the error surfaces. Where our transport names a JWT service
+too, the backend stores the local transport again with the API ruled out; the
+failed connection is stopped with its map and never shows as an error. Only
+the publisher's request rules the API out: it is the first one made, and a
+subscriber's 404 once we publish through the API fails that connection alone.
+A transport with a `url` alone has no fallback and fails the join. The MatrixRTC mode
+plays no part in the choice.
+
+A connection is created with its flow and keeps it for life. The delayed leave
+is delegated through the publisher connection's flow, the one that issued its
+token, so that the service watches for the identity we publish under. A
+homeserver that issued the token is assumed to delegate. Only a JWT service is
+probed, before the join.
 
 The client-server API needs the name of the homeserver the transport belongs to:
 our own homeserver asks that server for the token, over federation where it is
 not ours. The backend derives it from the member's user id, and from our own for
-the local transport, and keys its connections on the transport plus the server
-name where the transport has a `url`. A JWT service is reached directly, so
-members of several homeservers advertising the same one share a connection.
+the local transport. A JWT service is reached directly, so members of several
+homeservers advertising the same one share a connection.
+
+Connections are keyed on the flow and what it authenticates against: the `url`
+plus the server name for the client-server API, the service URL for the JWT
+service. Transports with the same key would get us the same identity on the
+same SFU, so they share a connection. A connection map is built per local
+transport, so whether the API is usable is fixed for the life of a map and of
+every key in it; ruling the API out replaces the map.
 
 ## Media: `tracks$` and `MediaTrack`
 
@@ -629,7 +687,9 @@ export type MediaSource =
   | "unknown";
 
 export type MediaStreamStats =
-  RTCInboundRtpStreamStats | RTCOutboundRtpStreamStats | undefined;
+  | RTCInboundRtpStreamStats
+  | RTCOutboundRtpStreamStats
+  | undefined;
 
 /** One published track of a member. */
 export interface MediaTrack {
@@ -772,7 +832,6 @@ sdk/
   src/utils/          mapScoped, network retry, display names, test helpers
   dev/                the harness (below)
   SdkArchitecture.md  this document
-  SdkMigration.md     what moved from Element Call's src/ into the SDK
 ```
 
 The lint rule `element-call/sdk-import-boundary` keeps it that way: nothing under

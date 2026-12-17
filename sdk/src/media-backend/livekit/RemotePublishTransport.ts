@@ -13,7 +13,7 @@ import {
 } from "matrix-js-sdk/lib/matrixrtc";
 import { type CallMembershipIdentityParts } from "matrix-js-sdk/lib/matrixrtc/EncryptionManager";
 
-import { isCsApiUnavailable } from "./auth";
+import { serverNameOfTransport } from "../../utils/serverName";
 import * as csApi from "./auth/csApi";
 import { decodeSFUJWTPayload } from "./auth/types";
 
@@ -59,7 +59,7 @@ export async function findRemotePublishLivekitTransport({
       if (!isUnstableLivekitTransport(transport) || !("url" in transport))
         continue;
       const { url } = transport;
-      const serverName = membership.getTransportServerName(transport);
+      const serverName = serverNameOfTransport(transport, membership.userId);
       const key = JSON.stringify([url, serverName]);
       if (tried.has(key)) continue;
       tried.add(key);
@@ -89,7 +89,7 @@ export async function findRemotePublishLivekitTransport({
           continue;
         }
       } catch (e) {
-        if (isCsApiUnavailable(e)) {
+        if (csApi.isCsApiUnavailable(e)) {
           // Without the endpoint no further candidate can work
           logger.warn(
             `Cannot use the MSC4195 get_token endpoint (${e}), so no remote SFU can be used`,

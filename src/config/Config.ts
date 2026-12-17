@@ -9,12 +9,12 @@ import { merge } from "lodash-es";
 import { logger } from "matrix-js-sdk/lib/logger";
 
 import { getUrlParams } from "../UrlParams";
+import { isFailure } from "../utils/fetch";
 import {
   DEFAULT_CONFIG,
   type ConfigOptions,
   type ResolvedConfigOptions,
 } from "./ConfigOptions";
-import { isFailure } from "../utils/fetch";
 import { MatrixRTCMode } from "./ConfigOptions";
 
 const VALID_MATRIX_RTC_MODES: ReadonlySet<string> = new Set(
@@ -156,5 +156,10 @@ async function downloadConfig(fetchTarget: string): Promise<ConfigOptions> {
     return {};
   }
 
-  return response.json();
+  try {
+    return await response.json();
+  } catch (e) {
+    logger.warn(`Config at ${fetchTarget} is not JSON, using defaults`, e);
+    return {};
+  }
 }

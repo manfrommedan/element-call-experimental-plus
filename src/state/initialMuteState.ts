@@ -6,7 +6,10 @@ Please see LICENSE in the repository root for full details.
 */
 
 import { logger } from "matrix-js-sdk/lib/logger";
-import { type RTCCallIntent } from "matrix-js-sdk/lib/matrixrtc";
+import {
+  RTC_CALL_INTENT_AUDIO,
+  type RTCCallIntent,
+} from "matrix-js-sdk/lib/matrixrtc";
 
 /**
  * Calculates the initial mute state for media devices based on configuration.
@@ -18,23 +21,24 @@ import { type RTCCallIntent } from "matrix-js-sdk/lib/matrixrtc";
  * @param allowJoinUnmutedViaIntent Whether the host vouches for the intent
  *   enough to start the user unmuted without a lobby (see
  *   `HostBridge.allowJoinUnmutedViaIntent`).
- *
- * `phoneVoiceLayout` is a host-supplied flag (Element X's "Phone-style voice
- * calls" Labs option) used as an override for `callIntent`: when set, the call
- * is treated as voice regardless of whether the host could express that
- * through `callIntent`. This is needed for group voice calls because the
- * upstream Rust SDK does not yet expose `JOIN_EXISTING_VOICE` /
- * `START_CALL_VOICE` intent variants, so the host has no way to communicate
- * "group voice" through `callIntent` alone.
+ * @param initialAudioEnabled Whether the intent lets the microphone start on
+ *   (see `UrlConfiguration.initialAudioEnabled`). Only ever turns it off.
+ * @param initialVideoEnabled Whether the intent lets the camera start on (see
+ *   `UrlConfiguration.initialVideoEnabled`). Only ever turns it off.
+ * @param phoneVoiceLayout Host-supplied flag (Element X's "Phone-style voice
+ *   calls" Labs option) that forces video off even when the host cannot express
+ *   a group voice intent through `callIntent` alone.
  */
 export function calculateInitialMuteState(
   skipLobby: boolean,
   callIntent: RTCCallIntent | undefined,
   allowJoinUnmutedViaIntent: boolean,
+  initialAudioEnabled: boolean,
+  initialVideoEnabled: boolean,
   phoneVoiceLayout: boolean = false,
 ): { audioEnabled: boolean; videoEnabled: boolean } {
   logger.debug(
-    `calculateInitialMuteState: skipLobby=${skipLobby}, callIntent=${callIntent} allowJoinUnmutedViaIntent=${allowJoinUnmutedViaIntent} phoneVoiceLayout=${phoneVoiceLayout}`,
+    `calculateInitialMuteState: skipLobby=${skipLobby}, callIntent=${callIntent} allowJoinUnmutedViaIntent=${allowJoinUnmutedViaIntent} initialAudioEnabled=${initialAudioEnabled} initialVideoEnabled=${initialVideoEnabled} phoneVoiceLayout=${phoneVoiceLayout}`,
   );
 
   if (skipLobby && !allowJoinUnmutedViaIntent) {
@@ -50,9 +54,13 @@ export function calculateInitialMuteState(
   // A host that vouches for the intent is a trusted environment, so it allows
   // unmuted by default. Same for when showing a lobby, as users can adjust
   // their settings there. Video starts disabled when the call intent is
-  // "audio" or when the host has flagged this as a phone-style voice call.
+  // "m.audio" or when the host has flagged this as a phone-style voice call.
+  // The intent can still start either off.
   return {
-    audioEnabled: true,
-    videoEnabled: callIntent != "audio" && !phoneVoiceLayout,
+    audioEnabled: initialAudioEnabled,
+    videoEnabled:
+      initialVideoEnabled &&
+      callIntent != RTC_CALL_INTENT_AUDIO &&
+      !phoneVoiceLayout,
   };
 }

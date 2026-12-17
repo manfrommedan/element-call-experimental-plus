@@ -5,10 +5,8 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { type CallMembership } from "matrix-js-sdk/lib/matrixrtc";
-import { BehaviorSubject } from "rxjs";
-import { vitest } from "vitest";
-import { type RelationsContainer } from "matrix-js-sdk/lib/models/relations-container";
+import { E2eeType, type RTCMember } from "@element-hq/matrixrtc-sdk";
+import { constant } from "@element-hq/matrixrtc-sdk";
 import EventEmitter from "events";
 import {
   type RoomMember,
@@ -16,13 +14,32 @@ import {
   type Room,
   SyncState,
 } from "matrix-js-sdk";
+import { type CallMembership } from "matrix-js-sdk/lib/matrixrtc";
+import { type RelationsContainer } from "matrix-js-sdk/lib/models/relations-container";
+import { BehaviorSubject } from "rxjs";
+import { map } from "rxjs";
+import { vitest } from "vitest";
 
-import { E2eeType } from "@element-hq/matrixrtc-sdk";
+import { type FooterSnapshot } from "../components/CallFooter";
+import { createCallFooterViewModel } from "../components/CallFooterViewModel";
+import { type LowBandwidthIndicatorSnapshot } from "../components/LowBandwidthIndicator";
+import { createLowBandwidthIndicatorViewModel } from "../components/LowBandwidthIndicatorViewModel";
+import { type RaisedHandInfo, type ReactionInfo } from "../reactions";
+import { type DeveloperSettingsSnapshot } from "../settings/DeveloperSettingsTab";
+import { createDeveloperSettingsTabViewModel } from "../settings/DeveloperSettingsTabViewModel";
+import { type Behavior } from "../state/Behavior";
+import {
+  createSentCallNotification$,
+  observeSentCallNotification$,
+} from "../state/CallViewModel/CallNotificationLifecycle";
 import {
   type CallViewModel,
   createCallViewModel$,
   type CallViewModelOptions,
 } from "../state/CallViewModel/CallViewModel";
+import { type MediaDevices } from "../state/MediaDevices";
+import { type ViewModel } from "../state/ViewModel";
+import { HeaderStyle } from "../UrlParams";
 import {
   mockConfig,
   mockMatrixRoom,
@@ -33,18 +50,7 @@ import {
   mockRTCMember,
   testScope,
 } from "./test";
-import { type MediaDevices } from "../state/MediaDevices";
 import { aliceRtcMember, localRtcMember } from "./test-fixtures";
-import { type RaisedHandInfo, type ReactionInfo } from "../reactions";
-import { constant } from "@element-hq/matrixrtc-sdk";
-import { map } from "rxjs";
-import { createCallFooterViewModel } from "../components/CallFooterViewModel";
-import { createSentCallNotification$ } from "../state/CallViewModel/CallNotificationLifecycle";
-import { HeaderStyle } from "../UrlParams";
-import { type FooterSnapshot } from "../components/CallFooter";
-import { type ViewModel } from "../state/ViewModel";
-import { createDeveloperSettingsTabViewModel } from "../settings/DeveloperSettingsTabViewModel";
-import { type DeveloperSettingsSnapshot } from "../settings/DeveloperSettingsTab";
 
 mockConfig({ livekit: { livekit_service_url: "https://example.com" } });
 
@@ -54,43 +60,47 @@ export function getBasicRTCSession(
 ): {
   rtcSession: MockRTCSession;
   matrixRoom: Room;
+  client: MatrixClient;
   rtcMemberships$: BehaviorSubject<CallMembership[]>;
+  /** The memberships as the slot's members. */
+  members$: Behavior<RTCMember[]>;
 } {
   const matrixRoomId = "!myRoomId:example.com";
   const matrixRoomMembers = new Map(members.map((p) => [p.userId, p]));
 
   const roomEmitter = new EventEmitter();
   const clientEmitter = new EventEmitter();
+  const client = {
+    getUserId: () => localRtcMember.userId,
+    getDeviceId: () => localRtcMember.deviceId,
+    getSyncState: () => SyncState.Syncing,
+    getDomain: () => "example.com",
+    getAccessToken: () => "fake-token",
+    sendEvent: vitest.fn().mockResolvedValue({ event_id: "$fake:event" }),
+    redactEvent: vitest.fn().mockResolvedValue({ event_id: "$fake:event" }),
+    decryptEventIfNeeded: vitest.fn().mockResolvedValue(undefined),
+    on: vitest
+      .fn()
+      .mockImplementation(
+        (eventName: string, fn: (...args: unknown[]) => void) => {
+          clientEmitter.on(eventName, fn);
+        },
+      ),
+    emit: (eventName: string, ...args: unknown[]) =>
+      clientEmitter.emit(eventName, ...args),
+    off: vitest
+      .fn()
+      .mockImplementation(
+        (eventName: string, fn: (...args: unknown[]) => void) => {
+          clientEmitter.off(eventName, fn);
+        },
+      ),
+  } as Partial<MatrixClient> as MatrixClient;
   const matrixRoom = mockMatrixRoom({
     relations: {
       getChildEventsForEvent: vitest.fn(),
     } as Partial<RelationsContainer> as RelationsContainer,
-    client: {
-      getUserId: () => localRtcMember.userId,
-      getDeviceId: () => localRtcMember.deviceId,
-      getSyncState: () => SyncState.Syncing,
-      getDomain: () => "example.com",
-      getAccessToken: () => "fake-token",
-      sendEvent: vitest.fn().mockResolvedValue({ event_id: "$fake:event" }),
-      redactEvent: vitest.fn().mockResolvedValue({ event_id: "$fake:event" }),
-      decryptEventIfNeeded: vitest.fn().mockResolvedValue(undefined),
-      on: vitest
-        .fn()
-        .mockImplementation(
-          (eventName: string, fn: (...args: unknown[]) => void) => {
-            clientEmitter.on(eventName, fn);
-          },
-        ),
-      emit: (eventName: string, ...args: unknown[]) =>
-        clientEmitter.emit(eventName, ...args),
-      off: vitest
-        .fn()
-        .mockImplementation(
-          (eventName: string, fn: (...args: unknown[]) => void) => {
-            clientEmitter.off(eventName, fn);
-          },
-        ),
-    } as Partial<MatrixClient> as MatrixClient,
+    client,
     getMember: (userId) => matrixRoomMembers.get(userId) ?? null,
     getMembers: () => Array.from(matrixRoomMembers.values()),
     getMembersWithMembership: () => Array.from(matrixRoomMembers.values()),
@@ -122,10 +132,29 @@ export function getBasicRTCSession(
     rtcMemberships$,
   );
 
+  const members$ = testScope().behavior(
+    rtcMemberships$.pipe(
+      map((memberships) =>
+        memberships.map((membership) => {
+          const inputs = {
+            membership,
+            roomMember: matrixRoomMembers.get(membership.userId),
+          };
+          return membership.userId === localRtcMember.userId &&
+            membership.deviceId === localRtcMember.deviceId
+            ? mockRTCMember(true, inputs)
+            : mockRTCMember(false, inputs);
+        }),
+      ),
+    ),
+  );
+
   return {
     rtcSession: fakeRtcSession,
     matrixRoom,
+    client,
     rtcMemberships$,
+    members$,
   };
 }
 
@@ -144,15 +173,16 @@ export function getBasicCallViewModelEnvironment(
   vm: CallViewModel;
   footerVm: ViewModel<FooterSnapshot>;
   developerSettingsVm: ViewModel<DeveloperSettingsSnapshot>;
+  lowBandwidthIndicatorVm: ViewModel<LowBandwidthIndicatorSnapshot>;
   rtcMemberships$: BehaviorSubject<CallMembership[]>;
   rtcSession: MockRTCSession;
+  matrixRoom: Room;
+  client: MatrixClient;
   handRaisedSubject$: BehaviorSubject<Record<string, RaisedHandInfo>>;
   reactionsSubject$: BehaviorSubject<Record<string, ReactionInfo>>;
 } {
-  const { rtcSession, matrixRoom, rtcMemberships$ } = getBasicRTCSession(
-    members,
-    initialRtcMemberships,
-  );
+  const { rtcSession, matrixRoom, client, rtcMemberships$ } =
+    getBasicRTCSession(members, initialRtcMemberships);
   const handRaisedSubject$ = new BehaviorSubject({});
   const reactionsSubject$ = new BehaviorSubject({});
 
@@ -196,27 +226,31 @@ export function getBasicCallViewModelEnvironment(
   });
   const vm = createCallViewModel$(
     scope,
-    rtcParticipation,
-    matrixRoom,
-    mediaDevices,
-    muteStates,
     {
+      rtcParticipation,
+      matrixRoom,
+      client,
+      mediaDevices,
+      muteStates,
       encryptionSystem: { kind: E2eeType.PER_PARTICIPANT },
+      viewSize$: constant({ width: 1000, height: 800 }),
+      handsRaisedSubject$: handRaisedSubject$,
+      reactionsSubject$,
+    },
+    {
       sentCallNotification$: createSentCallNotification$(
         scope,
-        rtcSession.asMockedSession(),
+        observeSentCallNotification$(rtcSession.asMockedSession()),
       ),
-      windowSize$: constant({ width: 1000, height: 800 }),
       ...callViewModelOptions,
     },
-    handRaisedSubject$,
-    reactionsSubject$,
   );
   const footerVm = createCallFooterViewModel(
     testScope(),
     vm,
     muteStates,
     mediaDevices,
+    constant({ supported: false, processor: undefined }),
     "reactionId",
     { showControls: true, header: HeaderStyle.Standard },
   );
@@ -224,8 +258,15 @@ export function getBasicCallViewModelEnvironment(
     vm,
     footerVm,
     developerSettingsVm: createDeveloperSettingsTabViewModel(testScope(), vm),
+    lowBandwidthIndicatorVm: createLowBandwidthIndicatorViewModel(
+      testScope(),
+      vm,
+      { showControls: true, platform: "desktop" },
+    ),
     rtcMemberships$,
     rtcSession,
+    matrixRoom,
+    client,
     handRaisedSubject$: handRaisedSubject$,
     reactionsSubject$: reactionsSubject$,
   };

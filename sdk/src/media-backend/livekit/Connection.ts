@@ -14,37 +14,49 @@ import {
   ConnectionError,
   ConnectionErrorReason,
   type ConnectionState as LivekitConnectionState,
+  getBrowser,
   type Participant,
   type RemoteParticipant,
   type RemoteTrackPublication,
   type Room as LivekitRoom,
+  type RoomConnectOptions,
   RoomEvent,
   type SubscriptionError,
-  type Track,
+  Track,
   type TrackPublication,
+  VideoQuality,
 } from "livekit-client";
-import { type UnstableLivekitTransport } from "matrix-js-sdk/lib/matrixrtc";
-import { BehaviorSubject } from "rxjs";
 import { type Logger } from "matrix-js-sdk/lib/logger";
+import { type UnstableLivekitTransport } from "matrix-js-sdk/lib/matrixrtc";
 import { type CallMembershipIdentityParts } from "matrix-js-sdk/lib/matrixrtc/EncryptionManager";
-
 import {
-  type ClientGetTokenParts,
-  type ClientOpenIDParts,
-  type ConnectionRole,
-  getSFUConfig,
-  type SFUConfig,
-} from "./auth";
-import { type Behavior } from "../../reactive/Behavior";
-import { type ObservableScope } from "../../reactive/ObservableScope";
+  BehaviorSubject,
+  distinctUntilChanged,
+  fromEvent,
+  map,
+  merge,
+  skip,
+} from "rxjs";
+
 import {
   MatrixRTCError,
   InsufficientCapacityError,
   LivekitConnectionError,
+  NoMatrix2AuthorizationService,
   PeerConnectionTimeoutError,
   SFURoomCreationRestrictedError,
   UnknownRTCError,
 } from "../../errors";
+import { type Behavior } from "../../reactive/Behavior";
+import { type ObservableScope } from "../../reactive/ObservableScope";
+import {
+  type ClientGetTokenParts,
+  type ClientOpenIDParts,
+  type AuthFlow,
+  type ConnectionRole,
+  getSFUConfig,
+  type SFUConfig,
+} from "./auth";
 
 export interface ConnectionOpts {
   /** The identity parts to use on this connection */
@@ -57,12 +69,27 @@ export interface ConnectionOpts {
   serverName: string;
   /** The Matrix client, for the token exchange. */
   client: ClientGetTokenParts & ClientOpenIDParts;
+  /** The flow to authenticate with. */
+  flow: AuthFlow;
+  /**
+   * Called when the client-server API flow finds the API missing while
+   * authenticating us as a publisher.
+   */
+  onCsApiMissing: () => void;
   /** The Matrix room the session is in. */
   roomId: string;
   /** The MatrixRTC slot the session is in. */
   slotId: string;
   /** The observable scope to use for this connection. */
   scope: ObservableScope;
+  /**
+   * Which remote video this connection receives, read at connect and followed
+   * for its lifetime:
+   * - true: every remote video, in full.
+   * - false: no remote camera; screen shares at their lowest layer.
+   * Audio is always received.
+   */
+  receiveVideo$: Behavior<boolean>;
 
   /** Optional factory to create the LiveKit room, mainly for testing purposes. */
   livekitRoomFactory: () => LivekitRoom;
@@ -105,6 +132,9 @@ export class Connection {
   /** The homeserver the transport belongs to. */
   public readonly serverName: string;
 
+  /** The flow that issues this connection's tokens. */
+  public readonly flow: AuthFlow;
+
   public readonly livekitRoom: LivekitRoom;
 
   private scope: ObservableScope;
@@ -133,10 +163,12 @@ export class Connection {
   protected stopped = false;
 
   private readonly client: ClientGetTokenParts & ClientOpenIDParts;
+  private readonly onCsApiMissing: () => void;
   private readonly roomId: string;
   private readonly slotId: string;
   private readonly logger: Logger;
   private readonly ownMembershipIdentity: CallMembershipIdentityParts;
+  private readonly receiveVideo$: Behavior<boolean>;
   /**
    * Creates a new connection to a matrix RTC LiveKit backend.
    *
@@ -160,17 +192,67 @@ export class Connection {
     this.transport = transport;
     this.serverName = serverName;
     this.client = client;
+    this.flow = opts.flow;
+    this.onCsApiMissing = opts.onCsApiMissing;
+    this.receiveVideo$ = opts.receiveVideo$;
 
     this.remoteParticipants$ = scope.behavior(
       // Only tracks remote participants
       connectedParticipantsObserver(this.livekitRoom),
     );
     this.logRemoteTrackEvents();
+    this.startReceivePolicyObserver();
 
     scope.onEnd(() => {
       this.logger.info(`Connection scope ended, stopping connection`);
       void this.stop();
     });
+  }
+
+  /**
+   * Keeps each remote publication's subscription, and each screen share's
+   * quality, in line with `receiveVideo$`. A full reconnect recreates the
+   * remote participants with the subscriptions the room first connected with,
+   * and events for participants already in the room are not emitted while it
+   * connects, so the whole room is swept again on `Connected` and
+   * `Reconnected`.
+   */
+  private startReceivePolicyObserver(): void {
+    const room = this.livekitRoom;
+    const reconcile = (publication: RemoteTrackPublication): void => {
+      const receiveVideo = this.receiveVideo$.value;
+      const isScreenShare = publication.source === Track.Source.ScreenShare;
+      const wanted =
+        publication.kind !== Track.Kind.Video || isScreenShare || receiveVideo;
+      // Every call sends a subscription update, wanted or not
+      if (publication.isDesired !== wanted) publication.setSubscribed(wanted);
+      // Ignored by LiveKit until the publication is subscribed
+      if (isScreenShare)
+        publication.setVideoQuality(
+          receiveVideo ? VideoQuality.HIGH : VideoQuality.LOW,
+        );
+    };
+    const publicationsOf = (
+      participant: RemoteParticipant,
+    ): RemoteTrackPublication[] => [...participant.trackPublications.values()];
+    const allPublications = (): RemoteTrackPublication[] =>
+      [...room.remoteParticipants.values()].flatMap(publicationsOf);
+
+    merge(
+      fromEvent(
+        room,
+        RoomEvent.TrackPublished,
+        (publication: RemoteTrackPublication) => [publication],
+      ),
+      fromEvent(room, RoomEvent.ParticipantConnected, publicationsOf),
+      merge(
+        fromEvent(room, RoomEvent.Connected),
+        fromEvent(room, RoomEvent.Reconnected),
+        this.receiveVideo$.pipe(distinctUntilChanged(), skip(1)),
+      ).pipe(map(allPublications)),
+    )
+      .pipe(this.scope.bind())
+      .subscribe((publications) => publications.forEach(reconcile));
   }
 
   /**
@@ -322,7 +404,7 @@ export class Connection {
 
       try {
         this.logger.info(`livekitRoom.connect ${url}`);
-        await this.livekitRoom.connect(url, jwt);
+        await this.connectLivekitRoom(url, jwt);
         this.logger.info(`livekitRoom.connect SUCCESS ${url}`);
       } catch (e) {
         this.logger.info(`livekitRoom.connect FAILED ${url}`, e);
@@ -382,17 +464,55 @@ export class Connection {
     }
   }
 
+  private async connectLivekitRoom(url: string, jwt: string): Promise<void> {
+    try {
+      await this.livekitRoom.connect(url, jwt, this.connectOptions());
+    } catch (e) {
+      // Behind a proxy, Firefox fails the first WebSocket to a host after trying
+      // it over HTTP/2, so a join that fails on the WebSocket gets a second try.
+      // https://bugzilla.mozilla.org/show_bug.cgi?id=2015411
+      const failedOnFirefoxWebSocket =
+        getBrowser()?.name === "Firefox" &&
+        e instanceof ConnectionError &&
+        e.reason === ConnectionErrorReason.WebSocket;
+      if (this.stopped || !failedOnFirefoxWebSocket) throw e;
+      this.logger.info(`livekitRoom.connect RETRY ${url}`, e);
+      await this.livekitRoom.connect(url, jwt, this.connectOptions());
+    }
+  }
+
+  /** A connection made while cameras are not received never asks the SFU for them. */
+  private connectOptions(): RoomConnectOptions {
+    return { autoSubscribe: this.receiveVideo$.value };
+  }
+
   protected async getSFUConfig(): Promise<SFUConfig> {
-    return await getSFUConfig({
-      client: this.client,
-      membership: this.ownMembershipIdentity,
-      role: this.role,
-      transport: this.transport,
-      serverName: this.serverName,
-      roomId: this.roomId,
-      slotId: this.slotId,
-      logger: this.logger,
-    });
+    try {
+      return await getSFUConfig({
+        client: this.client,
+        membership: this.ownMembershipIdentity,
+        role: this.role,
+        flow: this.flow,
+        serverName: this.serverName,
+        roomId: this.roomId,
+        slotId: this.slotId,
+        logger: this.logger,
+      });
+    } catch (e) {
+      // If authenticating through the CS API failed and we are the publisher
+      // connection, trigger the callback before the error surfaces. If falling
+      // back to the OpenID flow is possible, the connection is stopped and
+      // replaced, so it never shows as failed.
+      //
+      // Subscriber connections are explicitly excluded here because the publishing
+      // connection may already have authenticated and delegated its delayed leave.
+      if (
+        e instanceof NoMatrix2AuthorizationService &&
+        this.role === "publisher"
+      )
+        this.onCsApiMissing();
+      throw e;
+    }
   }
 
   /**

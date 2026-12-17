@@ -11,16 +11,32 @@ import {
   LocalParticipant,
   type LocalTrack,
   type LocalTrackPublication,
+  LocalVideoTrack,
   ParticipantEvent,
   type Room as LivekitRoom,
   Track,
+  type TrackPublishOptions,
 } from "livekit-client";
 import { logger } from "matrix-js-sdk/lib/logger";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
-import { type PublishRequest } from "../../media-api";
+import {
+  type HandedOverTrack,
+  type LocalMedia,
+  type PublishRequest,
+  type VideoProcessor,
+} from "../../media-api";
 import { flushPromises } from "../../utils/test";
 import { type DesiredMedia, Publisher } from "./Publisher";
+import { type LivekitProcessor } from "./videoProcessor";
 
 describe("Publisher", () => {
   describe("setAudioOutputDevice", () => {
@@ -64,6 +80,9 @@ describe("Publisher", () => {
     let publisher: Publisher;
     // Resolved by default; a test takes hold of it to stretch the track creation
     let createTracksLock: Promise<void>;
+    // Resolved by default; a test takes hold of it to stretch a track's
+    // upstream pause or resume, as a slow RTCRtpSender.replaceTrack would
+    let replaceTrack: (source: Track.Source) => Promise<void>;
 
     const microphone: PublishRequest = { source: "microphone" };
     const camera: PublishRequest = { source: "camera" };
@@ -79,7 +98,11 @@ describe("Publisher", () => {
 
     beforeEach(() => {
       createTracksLock = Promise.resolve();
-      participant = fakeLocalParticipant(async () => createTracksLock);
+      replaceTrack = async (): Promise<void> => Promise.resolve();
+      participant = fakeLocalParticipant(
+        async () => createTracksLock,
+        async (source) => replaceTrack(source),
+      );
       room = {
         options: {},
         setE2EEEnabled: () => undefined,
@@ -102,6 +125,24 @@ describe("Publisher", () => {
       await flushPromises();
 
       expect(participant.createTracks).not.toHaveBeenCalled();
+    });
+
+    it("creates both with the options of requests made since the join", async () => {
+      const processor: VideoProcessor = {
+        name: "effect",
+        init: vi.fn(),
+        restart: vi.fn(),
+        destroy: vi.fn(),
+      };
+      want(microphone, { source: "camera", deviceId: "front", processor });
+
+      publisher.start();
+      await flushPromises();
+
+      expect(room.options.videoCaptureDefaults).toMatchObject({
+        deviceId: "front",
+        processor: expect.objectContaining({ source: processor }),
+      });
     });
 
     it("asks for the camera and the microphone in one call", async () => {
@@ -188,6 +229,48 @@ describe("Publisher", () => {
       await flushPromises();
 
       expect(track(Track.Source.Microphone)!.isUpstreamPaused).toBe(false);
+    });
+
+    // LiveKit flips isUpstreamPaused only once the pause holds the track's
+    // lock: a pause asked for just before the member publishes is not yet
+    // visible on the track, and must not land after the publishing.
+    it("resumes a track whose pause was still queued when the member publishes", async () => {
+      want(microphone, camera);
+      participant.on(
+        ParticipantEvent.LocalTrackPublished,
+        (publication: LocalTrackPublication) => {
+          if (publication.source === Track.Source.Camera)
+            void publisher.startPublishing();
+        },
+      );
+
+      publisher.start();
+      await flushPromises();
+
+      expect(track(Track.Source.Microphone)!.isUpstreamPaused).toBe(false);
+      expect(track(Track.Source.Camera)!.isUpstreamPaused).toBe(false);
+    });
+
+    // A pause waits on RTCRtpSender.replaceTrack, which can take a while
+    it("pauses every track at once, and resumes them all once the member publishes mid-pause", async () => {
+      want(microphone, camera);
+      const sender = Promise.withResolvers<void>();
+      replaceTrack = async (source): Promise<void> =>
+        source === Track.Source.Microphone ? sender.promise : Promise.resolve();
+
+      publisher.start();
+      await flushPromises();
+      // A slow microphone does not hold up pausing the camera
+      expect(track(Track.Source.Microphone)!.isUpstreamPaused).toBe(true);
+      expect(track(Track.Source.Camera)!.isUpstreamPaused).toBe(true);
+
+      const publishing = publisher.startPublishing();
+      sender.resolve();
+      await publishing;
+      await flushPromises();
+
+      expect(track(Track.Source.Microphone)!.isUpstreamPaused).toBe(false);
+      expect(track(Track.Source.Camera)!.isUpstreamPaused).toBe(false);
     });
 
     it("mutes and unmutes a track", async () => {
@@ -327,8 +410,160 @@ function fakeRoom(
   return { room, switchActiveDevice };
 }
 
-function fakeLocalTrack(source: Track.Source): LocalTrack {
+// A lobby's tracks come as the device's own MediaStreamTracks; LiveKit's
+// track classes are real here so that what is published is what LiveKit will
+// restart and stop as its own
+describe("adopting a lobby's tracks", () => {
+  // LiveKit wraps every track in a MediaStream, which jsdom does not have
+  beforeAll(() => {
+    globalThis.MediaStream = class {
+      public constructor(private readonly tracks: MediaStreamTrack[]) {}
+      public getTracks(): MediaStreamTrack[] {
+        return this.tracks;
+      }
+    } as unknown as typeof MediaStream;
+  });
+
+  function setup(
+    source: "microphone" | "camera",
+    handed: HandedOverTrack,
+  ): { participant: LocalParticipant; publisher: Publisher } {
+    const participant = fakeLocalParticipant(async () => Promise.resolve());
+    const room = {
+      options: {},
+      setE2EEEnabled: () => undefined,
+      localParticipant: participant,
+    } as unknown as LivekitRoom;
+    const desired: DesiredMedia = new Map([
+      [source, { request: { source }, enabled: true }],
+    ]);
+    const media = {
+      takeTracks: () => new Map([[source, handed]]),
+    } as unknown as LocalMedia;
+    const publisher = new Publisher(room, desired, logger, media);
+    return { participant, publisher };
+  }
+
+  it("publishes the lobby's track as its own rather than capturing", async () => {
+    const handed = handedOver("video");
+    const { participant, publisher } = setup("camera", handed);
+
+    publisher.start();
+    await flushPromises();
+
+    expect(participant.createTracks).not.toHaveBeenCalled();
+    const [published, options] = vi.mocked(participant.publishTrack).mock
+      .calls[0] as [LocalVideoTrack, TrackPublishOptions];
+    expect(published).toBeInstanceOf(LocalVideoTrack);
+    expect(published.mediaStreamTrack).toBe(handed.track);
+    expect(published.isUserProvided).toBe(false);
+    expect(options.source).toBe(Track.Source.Camera);
+  });
+
+  it("adopts the processor's output without initialising it again", async () => {
+    const setProcessor = vi
+      .spyOn(LocalVideoTrack.prototype, "setProcessor")
+      .mockResolvedValue(undefined);
+    const processor = {
+      name: "blur",
+      init: vi.fn(),
+      restart: vi.fn(),
+      destroy: vi.fn(),
+    } as unknown as VideoProcessor;
+    const processedTrack = fakeMediaStreamTrack("video");
+    const handed = handedOver("video", {
+      processor: { processor, processedTrack },
+    });
+    const { publisher } = setup("camera", handed);
+
+    publisher.start();
+    await flushPromises();
+
+    const adapter = setProcessor.mock.calls[0][0] as LivekitProcessor;
+    await adapter.init({ kind: Track.Kind.Video, track: handed.track });
+    expect(adapter.processedTrack).toBe(processedTrack);
+    expect(adapter.source).toBe(processor);
+    expect(processor.init).not.toHaveBeenCalled();
+    setProcessor.mockRestore();
+  });
+
+  // A development build mounts, unmounts and mounts the call again: the first
+  // publisher must not have taken the tracks the second one needs
+  it("leaves the lobby's tracks alone until it starts", async () => {
+    const participant = fakeLocalParticipant(async () => Promise.resolve());
+    const room = {
+      options: {},
+      setE2EEEnabled: () => undefined,
+      localParticipant: participant,
+    } as unknown as LivekitRoom;
+    const takeTracks = vi.fn(() => new Map());
+    const media = { takeTracks } as unknown as LocalMedia;
+
+    const publisher = new Publisher(room, new Map(), logger, media);
+    await publisher.destroy();
+
+    expect(takeTracks).not.toHaveBeenCalled();
+  });
+
+  it("joins muted where the lobby muted", async () => {
+    const { participant, publisher } = setup(
+      "microphone",
+      handedOver("audio", { muted: true }),
+    );
+
+    publisher.start();
+    await flushPromises();
+
+    const [published] = vi.mocked(participant.publishTrack).mock.calls[0];
+    expect((published as LocalTrack).isMuted).toBe(true);
+  });
+});
+
+function fakeMediaStreamTrack(kind: "audio" | "video"): MediaStreamTrack {
+  return {
+    kind,
+    id: `${kind}-track`,
+    label: "",
+    enabled: true,
+    readyState: "live",
+    getSettings: () => ({}),
+    getConstraints: () => ({}),
+    getCapabilities: () => ({}),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    stop: vi.fn(),
+  } as unknown as MediaStreamTrack;
+}
+
+function handedOver(
+  kind: "audio" | "video",
+  extra: Partial<HandedOverTrack> = {},
+): HandedOverTrack {
+  return {
+    track: fakeMediaStreamTrack(kind),
+    constraints: { deviceId: "lobby" },
+    muted: false,
+    ...extra,
+  };
+}
+
+function fakeLocalTrack(
+  source: Track.Source,
+  replaceTrack: (source: Track.Source) => Promise<void>,
+): LocalTrack {
   const state = { isMuted: false, isUpstreamPaused: false };
+  // As in LiveKit, a pause or resume queues on the track's lock, flips the
+  // flag only once it holds it, and then waits on the sender
+  let upstreamLock = Promise.resolve();
+  const setUpstreamPaused = async (paused: boolean): Promise<void> => {
+    const run = upstreamLock.then(async () => {
+      if (state.isUpstreamPaused === paused) return;
+      state.isUpstreamPaused = paused;
+      await replaceTrack(source);
+    });
+    upstreamLock = run.catch(() => undefined);
+    return run;
+  };
   const track = {
     source,
     get isMuted() {
@@ -346,14 +581,8 @@ function fakeLocalTrack(source: Track.Source): LocalTrack {
       state.isMuted = false;
       return Promise.resolve(track);
     }),
-    pauseUpstream: vi.fn(async () => {
-      state.isUpstreamPaused = true;
-      return Promise.resolve();
-    }),
-    resumeUpstream: vi.fn(async () => {
-      state.isUpstreamPaused = false;
-      return Promise.resolve();
-    }),
+    pauseUpstream: vi.fn(async () => setUpstreamPaused(true)),
+    resumeUpstream: vi.fn(async () => setUpstreamPaused(false)),
   };
   return track as unknown as LocalTrack;
 }
@@ -365,6 +594,8 @@ function fakeLocalTrack(source: Track.Source): LocalTrack {
  */
 function fakeLocalParticipant(
   createTracksLock: () => Promise<void>,
+  replaceTrack: (source: Track.Source) => Promise<void> = async () =>
+    Promise.resolve(),
 ): LocalParticipant {
   const engine = {
     client: { sendUpdateLocalMetadata: vi.fn() },
@@ -394,8 +625,10 @@ function fakeLocalParticipant(
 
   vi.spyOn(participant, "createTracks").mockImplementation(async (opts) => {
     const tracks: LocalTrack[] = [];
-    if (opts?.audio) tracks.push(fakeLocalTrack(Track.Source.Microphone));
-    if (opts?.video) tracks.push(fakeLocalTrack(Track.Source.Camera));
+    if (opts?.audio)
+      tracks.push(fakeLocalTrack(Track.Source.Microphone, replaceTrack));
+    if (opts?.video)
+      tracks.push(fakeLocalTrack(Track.Source.Camera, replaceTrack));
     await createTracksLock();
     return tracks;
   });

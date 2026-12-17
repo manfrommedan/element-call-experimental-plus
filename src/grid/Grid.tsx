@@ -12,6 +12,8 @@ import {
   useTransition,
 } from "@react-spring/web";
 import { type EventTypes, type Handler, useScroll } from "@use-gesture/react";
+import classNames from "classnames";
+import { logger } from "matrix-js-sdk/lib/logger";
 import {
   type CSSProperties,
   type ComponentProps,
@@ -32,14 +34,13 @@ import {
   useSyncExternalStore,
 } from "react";
 import useMeasure from "react-use-measure";
-import classNames from "classnames";
-import { logger } from "matrix-js-sdk/lib/logger";
 
-import styles from "./Grid.module.css";
-import { useMergedRefs } from "../useMergedRefs";
-import { TileWrapper } from "./TileWrapper";
-import { usePrefersReducedMotion } from "../usePrefersReducedMotion";
+import { type DragCallback } from "../state/layout-types";
 import { useInitial } from "../useInitial";
+import { useMergedRefs } from "../useMergedRefs";
+import { usePrefersReducedMotion } from "../usePrefersReducedMotion";
+import styles from "./Grid.module.css";
+import { TileWrapper } from "./TileWrapper";
 
 const MAX_ANIMATED_TILES = 50; // Capped for performance reasons
 
@@ -83,7 +84,10 @@ interface DragState {
   cursorY: number;
 }
 
-interface SlotProps<Model> extends Omit<ComponentProps<"div">, "onDrag"> {
+export interface SlotProps<Model> extends Omit<
+  ComponentProps<"div">,
+  "onDrag"
+> {
   id: string;
   model: Model;
   onDrag?: DragCallback;
@@ -180,27 +184,6 @@ export interface TileProps<Model, R extends HTMLElement> {
   targetHeight: number;
   model: Model;
 }
-
-interface Drag {
-  /**
-   * The X coordinate of the dragged tile in grid space.
-   */
-  x: number;
-  /**
-   * The Y coordinate of the dragged tile in grid space.
-   */
-  y: number;
-  /**
-   * The X coordinate of the dragged tile, as a scalar of the grid width.
-   */
-  xRatio: number;
-  /**
-   * The Y coordinate of the dragged tile, as a scalar of the grid height.
-   */
-  yRatio: number;
-}
-
-export type DragCallback = (drag: Drag) => void;
 
 interface LayoutMemoProps<
   LayoutModel,
@@ -464,13 +447,13 @@ export function Grid<
       )
       .catch(logger.error);
 
-    if (endOfGesture)
-      callback({
-        x: tileX,
-        y: tileY,
-        xRatio: tileX / (gridBounds.width - tile.width),
-        yRatio: tileY / (gridBounds.height - tile.height),
-      });
+    callback({
+      x: tileX,
+      y: tileY,
+      xRatio: tileX / (gridBounds.width - tile.width),
+      yRatio: tileY / (gridBounds.height - tile.height),
+      endOfGesture,
+    });
   };
 
   // Callback for useDrag. We could call useDrag here, but the default

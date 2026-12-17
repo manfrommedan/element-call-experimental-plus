@@ -6,7 +6,18 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { test, vi, onTestFinished, it, describe, expect } from "vitest";
+import {
+  type LocalVideoMediaTrack,
+  type RTCParticipation,
+  type VideoProcessor,
+} from "@element-hq/matrixrtc-sdk";
+import {
+  type CallMembership,
+  type IRTCNotificationContent,
+  MatrixRTCSessionEvent,
+  RTC_CALL_INTENT_AUDIO,
+} from "matrix-js-sdk/lib/matrixrtc";
+import { deepCompare } from "matrix-js-sdk/lib/utils";
 import {
   BehaviorSubject,
   combineLatest,
@@ -17,23 +28,11 @@ import {
   type Observable,
   switchMap,
 } from "rxjs";
-import {
-  type CallMembership,
-  type IRTCNotificationContent,
-  MatrixRTCSessionEvent,
-} from "matrix-js-sdk/lib/matrixrtc";
-import { deepCompare } from "matrix-js-sdk/lib/utils";
+import { test, vi, onTestFinished, it, describe, expect } from "vitest";
 
-import { type Layout } from "../layout-types.ts";
-import {
-  mockMatrixRoomMember,
-  mockMediaDevices,
-  mockRemoteParticipant,
-  withTestScheduler,
-  mockRtcMembership,
-  testScope,
-} from "../../utils/test.ts";
-import { E2eeType } from "../../e2ee/e2eeType.ts";
+import { MatrixRTCMode } from "../../config/ConfigOptions.ts";
+import { computeUrlParams } from "../../UrlParams.ts";
+import { getValue } from "../../utils/observable.ts";
 import {
   alice,
   aliceId,
@@ -49,20 +48,37 @@ import {
   localRtcMemberDevice2,
 } from "../../utils/test-fixtures.ts";
 import {
+  mockMatrixRoomMember,
+  mockMediaDevices,
+  mockMuteStates,
+  flushPromises,
+  mockRemoteParticipant,
+  withTestScheduler,
+  mockRtcMembership,
+  testScope,
+} from "../../utils/test.ts";
+import { initializeWidget } from "../../widget.ts";
+import { type BackgroundEffectsState } from "../BackgroundEffects";
+import { type Behavior, constant } from "../Behavior.ts";
+import { type Layout } from "../layout-types.ts";
+import { type MediaViewModel } from "../media/MediaViewModel.ts";
+import { type RemoteScreenShareViewModel } from "../media/RemoteScreenShareViewModel.ts";
+import { type UserMediaViewModel } from "../media/UserMediaViewModel.ts";
+import {
   MediaDevices,
   type SelectedAudioOutputDevice,
 } from "../MediaDevices.ts";
-import { getValue } from "../../utils/observable.ts";
-import { type Behavior, constant } from "../Behavior.ts";
+import { type Handler, MuteState } from "../MuteStates.ts";
+import { ObservableScope } from "../ObservableScope.ts";
+import {
+  callViewModelOptionsFromParams,
+  initialPublishRequests,
+} from "./CallViewModel.ts";
 import {
   localParticipant,
   type Participant,
   withCallViewModel as withCallViewModelInMode,
 } from "./CallViewModelTestUtils.ts";
-import { MatrixRTCMode } from "../../config/ConfigOptions.ts";
-import { initializeWidget } from "../../widget.ts";
-import { computeUrlParams } from "../../UrlParams.ts";
-import { callViewModelOptionsFromParams } from "./CallViewModel.ts";
 
 initializeWidget();
 
@@ -156,7 +172,7 @@ function summarizeLayout$(l$: Observable<Layout>): Observable<LayoutSummary> {
         case "grid":
           return combineLatest(
             [
-              l.spotlight?.media$ ?? constant(undefined),
+              l.spotlight?.vm.media$ ?? constant(undefined),
               ...l.grid.map((vm) => vm.media$),
             ],
             (spotlight, ...grid) => ({
@@ -168,7 +184,7 @@ function summarizeLayout$(l$: Observable<Layout>): Observable<LayoutSummary> {
         case "spotlight-landscape":
         case "spotlight-portrait":
           return combineLatest(
-            [l.spotlight.media$, ...l.grid.map((vm) => vm.media$)],
+            [l.spotlight.vm.media$, ...l.grid.map((vm) => vm.media$)],
             (spotlight, ...grid) => ({
               type: l.type,
               spotlight: spotlight.map((vm) => vm.id),
@@ -177,7 +193,7 @@ function summarizeLayout$(l$: Observable<Layout>): Observable<LayoutSummary> {
           );
         case "spotlight-expanded":
           return combineLatest(
-            [l.spotlight.media$, l.pip?.media$ ?? constant(undefined)],
+            [l.spotlight.media$, l.pip?.vm.media$ ?? constant(undefined)],
             (spotlight, pip) => ({
               type: l.type,
               spotlight: spotlight.map((vm) => vm.id),
@@ -186,7 +202,7 @@ function summarizeLayout$(l$: Observable<Layout>): Observable<LayoutSummary> {
           );
         case "one-on-one-desktop":
           return combineLatest(
-            [l.spotlight.media$, l.pip.media$],
+            [l.spotlight.media$, l.pip.vm.media$],
             (spotlight, pip) => ({
               type: l.type,
               spotlight: spotlight.id,
@@ -197,8 +213,8 @@ function summarizeLayout$(l$: Observable<Layout>): Observable<LayoutSummary> {
           return combineLatest(
             [
               l.spotlight.media$,
-              l.pip?.media$ ?? constant(undefined),
-              l.pipSize$,
+              l.pip?.vm.media$ ?? constant(undefined),
+              l.pip?.size$ ?? constant(undefined),
             ],
             (spotlight, pip, pipSize) => ({
               type: l.type,
@@ -501,7 +517,7 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
           videoEnabled: new Map([
             [localParticipant, behavior(videoInputMarbles, yesNo)],
           ]),
-          windowSize$: constant({ width: 380, height: 700 }), // Mobile phone in portrait
+          viewSize$: constant({ width: 380, height: 700 }), // Mobile phone in portrait
         },
         (vm) => {
           schedule(tapScreenInputMarbles, { a: () => vm.tapScreen() });
@@ -514,7 +530,7 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
                 type: "one-on-one-mobile",
                 spotlight: [`${aliceId}:0`],
                 pip: undefined,
-                pipSize: "lg",
+                pipSize: undefined,
               },
               b: {
                 type: "one-on-one-mobile",
@@ -543,7 +559,7 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
           // Both Alice and Bob are with us in the room
           roomMembers: [local, alice, bob],
           rtcMembers$: constant([localRtcMember, aliceRtcMember]),
-          windowSize$: constant({ width: 380, height: 700 }), // Mobile phone
+          viewSize$: constant({ width: 380, height: 700 }), // Mobile phone
         },
         (vm) => {
           // Uses one-on-one mobile layout
@@ -552,11 +568,63 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
               type: "one-on-one-mobile",
               spotlight: [`${aliceId}:0`],
               pip: undefined,
-              pipSize: "lg",
+              pipSize: undefined,
             },
           });
           // It wouldn't be clear whether Alice or Bob is the remote video tile,
           // so the interface must put a name tag on it
+          expectObservable(vm.showNameTags$).toBe("y", yesNo);
+        },
+      );
+    });
+  });
+
+  test("one-on-one mobile layout hides name tags in room with 2 members and a bot", () => {
+    withTestScheduler(({ expectObservable }) => {
+      withCallViewModel(
+        {
+          remoteParticipants$: constant([aliceParticipant]),
+          roomMembers: [local, alice, bob],
+          functionalMembers: [bob.userId],
+          rtcMembers$: constant([localRtcMember, aliceRtcMember]),
+          viewSize$: constant({ width: 380, height: 700 }), // Mobile phone
+        },
+        (vm) => {
+          expectObservable(summarizeLayout$(vm.layout$)).toBe("a", {
+            a: {
+              type: "one-on-one-mobile",
+              spotlight: [`${aliceId}:0`],
+              pip: undefined,
+              pipSize: undefined,
+            },
+          });
+          // Bob is a bot, so the room is still a DM with Alice
+          expectObservable(vm.showNameTags$).toBe("n", yesNo);
+        },
+      );
+    });
+  });
+
+  test("one-on-one mobile layout shows name tags when a bot is in the call", () => {
+    withTestScheduler(({ expectObservable }) => {
+      withCallViewModel(
+        {
+          remoteParticipants$: constant([bobParticipant]),
+          roomMembers: [local, alice, bob],
+          functionalMembers: [bob.userId],
+          rtcMembers$: constant([localRtcMember, bobRtcMember]),
+          viewSize$: constant({ width: 380, height: 700 }), // Mobile phone
+        },
+        (vm) => {
+          expectObservable(summarizeLayout$(vm.layout$)).toBe("a", {
+            a: {
+              type: "one-on-one-mobile",
+              spotlight: [`${bobId}:0`],
+              pip: undefined,
+              pipSize: undefined,
+            },
+          });
+          // The remote tile is the bot's media, which must never go unlabelled
           expectObservable(vm.showNameTags$).toBe("y", yesNo);
         },
       );
@@ -590,7 +658,7 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
           sharingScreen: new Map([
             [aliceParticipant, behavior(aliceSharingInputMarbles, yesNo)],
           ]),
-          windowSize$: constant({ width: 700, height: 380 }), // Mobile phone in landscape
+          viewSize$: constant({ width: 700, height: 380 }), // Mobile phone in landscape
         },
         (vm) => {
           expectObservable(summarizeLayout$(vm.layout$)).toBe(
@@ -600,7 +668,7 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
                 type: "one-on-one-mobile",
                 spotlight: [`${aliceId}:0`],
                 pip: undefined,
-                pipSize: "sm",
+                pipSize: undefined,
               },
               b: {
                 type: "spotlight-landscape",
@@ -778,13 +846,13 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
 
   test("layout reacts to window size", () => {
     withTestScheduler(({ behavior, expectObservable }) => {
-      const windowSizeInputMarbles = "abc";
+      const viewSizeInputMarbles = "abc";
       const expectedLayoutMarbles = " abc";
       withCallViewModel(
         {
           remoteParticipants$: constant([aliceParticipant]),
           rtcMembers$: constant([localRtcMember, aliceRtcMember]),
-          windowSize$: behavior(windowSizeInputMarbles, {
+          viewSize$: behavior(viewSizeInputMarbles, {
             a: { width: 380, height: 700 }, // Start very narrow, like a phone
             b: { width: 1000, height: 800 }, // Go to normal desktop window size
             c: { width: 200, height: 180 }, // Go to PiP size
@@ -799,7 +867,7 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
                 type: "one-on-one-mobile",
                 spotlight: [`${aliceId}:0`],
                 pip: undefined,
-                pipSize: "lg",
+                pipSize: undefined,
               },
               b: {
                 // In a larger window, expect the one-on-one desktop layout
@@ -1461,7 +1529,6 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
         },
         {
           autoLeaveWhenOthersLeft: true,
-          encryptionSystem: { kind: E2eeType.PER_PARTICIPANT },
         },
       );
     });
@@ -1479,7 +1546,6 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
         },
         {
           autoLeaveWhenOthersLeft: true,
-          encryptionSystem: { kind: E2eeType.PER_PARTICIPANT },
         },
       );
     });
@@ -1497,7 +1563,6 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
         },
         {
           autoLeaveWhenOthersLeft: false,
-          encryptionSystem: { kind: E2eeType.PER_PARTICIPANT },
         },
       );
     });
@@ -1527,7 +1592,6 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
         },
         {
           autoLeaveWhenOthersLeft: true,
-          encryptionSystem: { kind: E2eeType.PER_PARTICIPANT },
         },
       );
     });
@@ -1555,7 +1619,7 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
             b: expect.objectContaining({
               type: "ringing",
               userId: alice.userId,
-              intent: "audio",
+              intent: RTC_CALL_INTENT_AUDIO,
             }),
           });
           // Layout should show placeholder media for the participant we're
@@ -1601,7 +1665,7 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
             b: expect.objectContaining({
               type: "ringing",
               userId: alice.userId,
-              intent: "audio",
+              intent: RTC_CALL_INTENT_AUDIO,
             }),
           });
           // Layout should show placeholder media for the participant we're
@@ -1618,6 +1682,47 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
               pip: `${localId}:0`,
             },
           });
+        },
+        { waitForCallPickup: true },
+      );
+    });
+  });
+
+  test("ringing picks the human recipient over a functional member listed first", () => {
+    withTestScheduler(({ behavior, schedule, expectObservable }) => {
+      withCallViewModel(
+        {
+          // Alice answers after 20ms
+          rtcMembers$: behavior("a 20ms b", {
+            a: [localRtcMember],
+            b: [localRtcMember, aliceRtcMember],
+          }),
+          // A DM with a bot, where the bot happens to come first
+          roomMembers: [bob, alice, local],
+          functionalMembers: [bob.userId],
+        },
+        (vm, rtcSession) => {
+          // Fire a ringing notification with a 30ms lifetime
+          schedule("n", {
+            n: () => {
+              rtcSession.emit(
+                MatrixRTCSessionEvent.DidSendCallNotification,
+                mockRingEvent("$notif1", 30),
+              );
+            },
+          });
+
+          // Alice, not the bot, is the recipient, and her pickup stops the ring
+          expectObservable(vm.ringingVm$).toBe("(ab) 17ms a", {
+            a: null,
+            b: expect.objectContaining({
+              type: "ringing",
+              userId: alice.userId,
+              intent: RTC_CALL_INTENT_AUDIO,
+            }),
+          });
+          // The ring was answered, so the lifetime running out must not leave
+          expectObservable(vm.autoLeave$).toBe("-");
         },
         { waitForCallPickup: true },
       );
@@ -1671,4 +1776,297 @@ describe("callViewModelOptionsFromParams", () => {
     const params = computeUrlParams("", widgetUrl("hideScreensharing=true"));
     expect(callViewModelOptionsFromParams(params).hideScreensharing).toBe(true);
   });
+});
+
+describe("a camera with a video processor", () => {
+  const withCallViewModel = withCallViewModelInMode(MatrixRTCMode.Matrix_2_0);
+  const processor = { name: "effect" } as VideoProcessor;
+
+  /** The handler the view model gives the camera's mute switch. */
+  const cameraHandler = (setHandler: {
+    mock: { calls: [Handler][] };
+  }): Handler => setHandler.mock.calls[1][0];
+
+  it("starts each camera track with the processor", () => {
+    const muteStates = mockMuteStates();
+    vi.spyOn(muteStates.video.enabled$, "value", "get").mockReturnValue(true);
+    expect(
+      initialPublishRequests(
+        muteStates,
+        mockMediaDevices({}),
+        {},
+        { supported: true, processor },
+      ).find((request) => request.source === "camera"),
+    ).toMatchObject({ processor });
+  });
+
+  it("leaves the camera out of the join while the processor is prepared", () => {
+    const muteStates = mockMuteStates();
+    vi.spyOn(muteStates.video.enabled$, "value", "get").mockReturnValue(true);
+    const sources = (wait?: "preparing"): string[] =>
+      initialPublishRequests(
+        muteStates,
+        mockMediaDevices({}),
+        {},
+        {
+          supported: true,
+          processor: undefined,
+          wait,
+        },
+      ).map((request) => request.source);
+    expect(sources("preparing")).not.toContain("camera");
+    expect(sources()).toContain("camera");
+  });
+
+  it("waits to make a camera track until it is known the processor builds", async () => {
+    const setHandler = vi.spyOn(MuteState.prototype, "setHandler");
+    onTestFinished(() => setHandler.mockRestore());
+    const effects$ = new BehaviorSubject<BackgroundEffectsState>({
+      supported: true,
+      processor: undefined,
+      wait: "preparing",
+    });
+    let participation: RTCParticipation | undefined;
+    withCallViewModel(
+      {},
+      (_vm, _session, { rtcParticipation }) => {
+        participation = rtcParticipation;
+      },
+      { backgroundEffectsState$: effects$ },
+    );
+    const camera = participation!.localMember$.value?.tracks$.value?.find(
+      (track) => track.source === "camera",
+    ) as LocalVideoMediaTrack;
+    const turnedOn = cameraHandler(setHandler)(true);
+    await flushPromises();
+    expect(camera.setEnabled).not.toHaveBeenCalledWith(true);
+
+    effects$.next({ supported: true, processor });
+    await turnedOn;
+    expect(camera.setEnabled).toHaveBeenCalledWith(true);
+    expect(participation!.publish).not.toHaveBeenCalled();
+  });
+
+  it("turns the camera on only once its processor is on the track", async () => {
+    const setHandler = vi.spyOn(MuteState.prototype, "setHandler");
+    onTestFinished(() => setHandler.mockRestore());
+    const effects$ = new BehaviorSubject<BackgroundEffectsState>({
+      supported: true,
+      processor: undefined,
+      wait: "preparing",
+    });
+    let participation: RTCParticipation | undefined;
+    withCallViewModel(
+      {},
+      (_vm, _session, { rtcParticipation }) => {
+        participation = rtcParticipation;
+      },
+      { backgroundEffectsState$: effects$ },
+    );
+    const camera = participation!.localMember$.value?.tracks$.value?.find(
+      (track) => track.source === "camera",
+    ) as LocalVideoMediaTrack;
+    // Attaching takes its time, as the pipeline is built on the track
+    let attached!: () => void;
+    vi.mocked(camera.setProcessor).mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        attached = resolve;
+      }),
+    );
+    const turnedOn = cameraHandler(setHandler)(true);
+    effects$.next({ supported: true, processor });
+    await flushPromises();
+    expect(camera.setProcessor).toHaveBeenCalledWith(processor);
+    expect(camera.setEnabled).not.toHaveBeenCalledWith(true);
+
+    attached();
+    await turnedOn;
+    expect(camera.setEnabled).toHaveBeenCalledWith(true);
+  });
+
+  // The SDK builds the processor on the camera's restart, before the room
+  // sees a frame, so the track is unmuted rather than published anew
+  it("turns on a camera turned off before the processor was chosen", async () => {
+    const setHandler = vi.spyOn(MuteState.prototype, "setHandler");
+    onTestFinished(() => setHandler.mockRestore());
+    const effects$ = new BehaviorSubject<BackgroundEffectsState>({
+      supported: true,
+      processor: undefined,
+    });
+    let participation: RTCParticipation | undefined;
+    withCallViewModel(
+      {},
+      (_vm, _session, { rtcParticipation }) => {
+        participation = rtcParticipation;
+      },
+      { backgroundEffectsState$: effects$ },
+    );
+    effects$.next({ supported: true, processor });
+    await cameraHandler(setHandler)(true);
+    await flushPromises();
+
+    expect(participation!.unpublish).not.toHaveBeenCalled();
+    expect(participation!.publish).not.toHaveBeenCalled();
+  });
+});
+
+describe("low bandwidth mode", () => {
+  const withCallViewModel = withCallViewModelInMode(MatrixRTCMode.Matrix_2_0);
+  const onOff = { y: true, n: false };
+
+  test("starts off, and stops and resumes receiving video as it is turned on and off", () => {
+    withCallViewModel({}, (vm, _session, { rtcParticipation }) => {
+      expect(vm.lowBandwidth$.value).toBe(false);
+      expect(rtcParticipation.setReceiveVideo).toHaveBeenLastCalledWith(true);
+
+      vm.setLowBandwidth(true);
+      expect(vm.lowBandwidth$.value).toBe(true);
+      expect(rtcParticipation.setReceiveVideo).toHaveBeenLastCalledWith(false);
+
+      vm.setLowBandwidth(false);
+      expect(vm.lowBandwidth$.value).toBe(false);
+      expect(rtcParticipation.setReceiveVideo).toHaveBeenLastCalledWith(true);
+    });
+  });
+
+  test("has the camera's mute state follow it for as long as the call lasts", () => {
+    const follow = vi.spyOn(MuteState.prototype, "followForceMuteTemp");
+    onTestFinished(() => follow.mockRestore());
+    withCallViewModel({}, (vm) => {
+      expect(follow).toHaveBeenCalledExactlyOnceWith(
+        expect.any(ObservableScope),
+        vm.lowBandwidth$,
+      );
+    });
+  });
+
+  test("shows a camera that is still sending as off while on", () => {
+    withTestScheduler(({ schedule, expectObservable }) => {
+      withCallViewModel(
+        {
+          // Three, for the grid
+          remoteParticipants$: constant([aliceParticipant, bobParticipant]),
+          rtcMembers$: constant([localRtcMember, aliceRtcMember, bobRtcMember]),
+          videoEnabled: new Map([[aliceParticipant, constant(true)]]),
+        },
+        (vm) => {
+          schedule("-yn", {
+            y: () => vm.setLowBandwidth(true),
+            n: () => vm.setLowBandwidth(false),
+          });
+          expectObservable(
+            gridMedia$(vm.layout$, `${aliceId}:0`).pipe(
+              switchMap((media) => media?.videoEnabled$ ?? NEVER),
+              distinctUntilChanged(),
+            ),
+          ).toBe("yny", onOff);
+        },
+      );
+    });
+  });
+
+  test("shows a remote screen share as usual while on", () => {
+    withTestScheduler(({ schedule, expectObservable }) => {
+      withCallViewModel(
+        {
+          remoteParticipants$: constant([aliceParticipant]),
+          rtcMembers$: constant([localRtcMember, aliceRtcMember]),
+          sharingScreen: new Map([[aliceParticipant, constant(true)]]),
+        },
+        (vm) => {
+          schedule("-yn", {
+            y: () => vm.setLowBandwidth(true),
+            n: () => vm.setLowBandwidth(false),
+          });
+          expectObservable(
+            spotlightMedia$(vm.layout$, `${aliceId}:0:screen-share`).pipe(
+              switchMap(
+                (share) =>
+                  (share as RemoteScreenShareViewModel | undefined)
+                    ?.videoEnabled$ ?? NEVER,
+              ),
+              distinctUntilChanged(),
+            ),
+          ).toBe("y", onOff);
+        },
+      );
+    });
+  });
+
+  test("stops our screen share when turned on, and starts none while on", () => {
+    const getDisplayMedia = stubGetDisplayMedia();
+    const sharing$ = new BehaviorSubject(true);
+    withCallViewModel(
+      {
+        sharingScreen: new Map([[localParticipant, sharing$]]),
+      },
+      (vm, _session, { rtcParticipation }) => {
+        expect(vm.sharingScreen$.value).toBe(true);
+        vm.setLowBandwidth(true);
+        expect(rtcParticipation.unpublish).toHaveBeenCalledExactlyOnceWith(
+          "screenShare",
+        );
+        sharing$.next(false);
+
+        vm.toggleScreenSharing!();
+        expect(rtcParticipation.publish).not.toHaveBeenCalledWith(
+          expect.objectContaining({ source: "screenShare" }),
+        );
+
+        // Not restarted when the mode is turned off
+        vm.setLowBandwidth(false);
+        expect(rtcParticipation.publish).not.toHaveBeenCalledWith(
+          expect.objectContaining({ source: "screenShare" }),
+        );
+        expect(getDisplayMedia).not.toHaveBeenCalled();
+      },
+    );
+  });
+
+  /** Lets the view model offer screen sharing, as a desktop browser does. */
+  function stubGetDisplayMedia(): ReturnType<typeof vi.fn> {
+    const getDisplayMedia = vi.fn();
+    const original = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: { ...navigator.mediaDevices, getDisplayMedia },
+    });
+    onTestFinished(() => {
+      if (original) Object.defineProperty(navigator, "mediaDevices", original);
+      else Reflect.deleteProperty(navigator, "mediaDevices");
+    });
+    return getDisplayMedia;
+  }
+
+  function gridMedia$(
+    layout$: Observable<Layout>,
+    id: string,
+  ): Observable<UserMediaViewModel | undefined> {
+    return layout$.pipe(
+      switchMap((layout) =>
+        "grid" in layout && layout.grid.length > 0
+          ? combineLatest(layout.grid.map((tile) => tile.media$))
+          : NEVER,
+      ),
+      map((media) =>
+        media.find(
+          (m): m is UserMediaViewModel => m.id === id && m.type === "user",
+        ),
+      ),
+    );
+  }
+
+  function spotlightMedia$(
+    layout$: Observable<Layout>,
+    id: string,
+  ): Observable<MediaViewModel | undefined> {
+    return layout$.pipe(
+      switchMap((layout) =>
+        layout.type === "spotlight-landscape"
+          ? layout.spotlight.vm.media$
+          : NEVER,
+      ),
+      map((media) => media.find((m) => m.id === id)),
+    );
+  }
 });
