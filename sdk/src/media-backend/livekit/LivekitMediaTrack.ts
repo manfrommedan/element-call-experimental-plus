@@ -33,6 +33,7 @@ import {
   type Observable,
   of,
   startWith,
+  Subject,
   switchMap,
   timer,
 } from "rxjs";
@@ -240,12 +241,14 @@ export function createLocalLivekitMediaTrack(
     publication.track instanceof LocalVideoTrack
       ? publication.track
       : undefined;
+  const facingModeSwitches$ = new Subject<MediaStreamTrack>();
   return {
     ...base,
     ...local,
     facingMode$: facingMode$(
       scope,
       publicationTrack$(scope, participant, publication),
+      facingModeSwitches$,
     ),
     switchFacingMode: async () => {
       const track = videoTrack();
@@ -257,6 +260,7 @@ export function createLocalLivekitMediaTrack(
       });
       if (processor && track.getProcessor() === undefined)
         await track.setProcessor(toLivekitProcessor(processor.source));
+      facingModeSwitches$.next(sourceTrack(track));
       return track.mediaStreamTrack.getSettings().deviceId;
     },
     setProcessor: async (processor) => {
@@ -333,12 +337,13 @@ function sourceTrack(track: LocalVideoTrack): MediaStreamTrack {
 function facingMode$(
   scope: ObservableScope,
   track$: Behavior<Track | undefined>,
+  switches$: Observable<MediaStreamTrack>,
 ): Behavior<"user" | "environment" | undefined> {
   return scope.behavior(
     track$.pipe(
       switchMap((track) => {
         if (!(track instanceof LocalVideoTrack)) return of(undefined);
-        return fromEvent(track, TrackEvent.Restarted).pipe(
+        return merge(fromEvent(track, TrackEvent.Restarted), switches$).pipe(
           startWith(null),
           map(() => facingModeOf(sourceTrack(track))),
         );

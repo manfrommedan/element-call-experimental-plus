@@ -351,10 +351,11 @@ describe("createLivekitMediaTrack", () => {
   });
 
   it("rebuilds the processor around a facing mode switch", async () => {
+    let facingMode = "user";
     const source = {
       readyState: "live",
       label: "Front Camera",
-      getSettings: () => ({ facingMode: "user" }),
+      getSettings: () => ({ facingMode }),
     };
     const processor = {
       source: { name: "blur" } as VideoProcessor,
@@ -369,6 +370,7 @@ describe("createLivekitMediaTrack", () => {
       setProcessor: vi.fn().mockResolvedValue(undefined),
       restartTrack: vi.fn().mockImplementation(async () => {
         currentProcessor = undefined;
+        facingMode = "environment";
         await Promise.resolve();
       }),
     }) as LocalVideoTrack;
@@ -387,6 +389,7 @@ describe("createLivekitMediaTrack", () => {
 
     await track.switchFacingMode();
 
+    expect(track.facingMode$.value).toBe("environment");
     expect(camera.stopProcessor).not.toHaveBeenCalled();
     expect(camera.restartTrack).toHaveBeenCalledExactlyOnceWith({
       facingMode: "environment",
