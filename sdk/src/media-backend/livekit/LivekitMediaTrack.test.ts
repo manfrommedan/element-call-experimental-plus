@@ -327,6 +327,7 @@ describe("createLivekitMediaTrack", () => {
       processor: {
         processedTrack: { label: "", getSettings: () => ({}) },
       },
+      getProcessor: () => undefined,
       restartTrack: vi.fn().mockResolvedValue(undefined),
     }) as LocalVideoTrack;
     const { participant, publication, room } = fakes({
@@ -347,6 +348,52 @@ describe("createLivekitMediaTrack", () => {
     expect(camera.restartTrack).toHaveBeenCalledExactlyOnceWith({
       facingMode: "user",
     });
+  });
+
+  it("rebuilds the processor around a facing mode switch", async () => {
+    const source = {
+      readyState: "live",
+      label: "Front Camera",
+      getSettings: () => ({ facingMode: "user" }),
+    };
+    const processor = {
+      source: { name: "blur" } as VideoProcessor,
+    };
+    const camera = Object.assign(Object.create(LocalVideoTrack.prototype), {
+      source: Track.Source.Camera,
+      _mediaStreamTrack: source,
+      mediaStream: { getVideoTracks: () => [source] },
+      getProcessor: () => processor,
+      stopProcessor: vi.fn().mockResolvedValue(undefined),
+      setProcessor: vi.fn().mockResolvedValue(undefined),
+      restartTrack: vi.fn().mockResolvedValue(undefined),
+    }) as LocalVideoTrack;
+    const { participant, publication, room } = fakes({
+      track: camera as unknown as FakeTrack,
+    });
+    const track = createLocalLivekitMediaTrack(
+      scope,
+      Object.assign(participant, {
+        isLocal: true,
+      }) as unknown as LocalParticipant,
+      publication as unknown as TrackPublication,
+      room,
+      vi.fn(),
+    ) as LocalVideoMediaTrack;
+
+    await track.switchFacingMode();
+
+    expect(camera.stopProcessor).toHaveBeenCalledOnce();
+    expect(camera.restartTrack).toHaveBeenCalledExactlyOnceWith({
+      facingMode: "environment",
+    });
+    expect(camera.setProcessor).toHaveBeenCalledOnce();
+    expect(
+      vi.mocked(camera.stopProcessor).mock.invocationCallOrder[0],
+    ).toBeLessThan(vi.mocked(camera.restartTrack).mock.invocationCallOrder[0]);
+    expect(
+      vi.mocked(camera.restartTrack).mock.invocationCallOrder[0],
+    ).toBeLessThan(vi.mocked(camera.setProcessor).mock.invocationCallOrder[0]);
   });
 
   // LiveKit stops a camera that is turned off; the processor is built when it

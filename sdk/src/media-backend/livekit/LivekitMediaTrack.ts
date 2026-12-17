@@ -250,10 +250,14 @@ export function createLocalLivekitMediaTrack(
     switchFacingMode: async () => {
       const track = videoTrack();
       if (!track) return;
+      const processor = track.getProcessor() as LivekitProcessor | undefined;
+      if (processor) await track.stopProcessor();
       await track.restartTrack({
         facingMode:
           facingModeOf(sourceTrack(track)) === "user" ? "environment" : "user",
       });
+      if (processor)
+        await track.setProcessor(toLivekitProcessor(processor.source));
       return track.mediaStreamTrack.getSettings().deviceId;
     },
     setProcessor: async (processor) => {
