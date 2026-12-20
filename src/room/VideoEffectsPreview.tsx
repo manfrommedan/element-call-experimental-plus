@@ -5,15 +5,11 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { type LocalVideoMediaTrack } from "@element-hq/matrixrtc-sdk";
-import { InlineSpinner } from "@vector-im/compound-web";
 import { logger } from "matrix-js-sdk/lib/logger";
 import {
   type ChangeEvent,
   type FC,
   useCallback,
-  useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -21,23 +17,13 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { BackgroundEffectGrid } from "../components/BackgroundEffectGrid";
-import { SelfPreview } from "../components/SelfPreview";
-import { nullHostBridge } from "../HostBridge";
-import { useMediaDevices } from "../MediaDevicesContext";
 import { backgroundEffect as backgroundEffectSetting } from "../settings/settings";
 import { useSetting } from "../settings/settings";
-import { createLobbyMediaViewModel } from "../state/LobbyMediaViewModel";
-import { MuteStates } from "../state/MuteStates";
-import { ObservableScope } from "../state/ObservableScope";
 import {
   parseEffect,
   serializeEffect,
   shippedBackgrounds,
 } from "../tracks/backgroundEffectCatalog";
-import {
-  useBackgroundEffects,
-  useBackgroundEffectsState$,
-} from "../tracks/BackgroundEffectsContext";
 import {
   addedBackgrounds,
   maxAddedBackgrounds,
@@ -45,62 +31,12 @@ import {
   type UnusableReason,
 } from "../tracks/backgroundImages";
 import { useBehavior } from "../useBehavior";
-import { useLocalMedia } from "../useLocalMedia";
 import styles from "./VideoEffectsPreview.module.css";
 
 export const VideoEffectsPreview: FC = () => {
-  const media = useLocalMedia();
-  const devices = useMediaDevices();
-  const { supported, wait } = useBackgroundEffects();
-  const backgroundEffectsState$ = useBackgroundEffectsState$();
-  const [videoTrack, setVideoTrack] = useState<LocalVideoMediaTrack | null>(
-    null,
-  );
-
-  useEffect(() => {
-    const scope = new ObservableScope();
-    const muteStates = new MuteStates(
-      scope,
-      devices,
-      { audioEnabled: false, videoEnabled: true },
-      nullHostBridge,
-    );
-    const vm = createLobbyMediaViewModel(
-      scope,
-      media,
-      muteStates,
-      devices,
-      {},
-      backgroundEffectsState$,
-    );
-    const subscription = vm.videoTrack$.subscribe(setVideoTrack);
-    return (): void => {
-      subscription.unsubscribe();
-      scope.end();
-    };
-  }, [media, devices, backgroundEffectsState$]);
-
-  return (
-    <VideoEffectsPreviewContent
-      videoTrack={videoTrack}
-      supported={supported}
-      wait={wait}
-    />
-  );
-};
-
-export const VideoEffectsPreviewContent: FC<{
-  videoTrack: LocalVideoMediaTrack | null;
-  supported: boolean | undefined;
-  wait: "preparing" | "settling" | undefined;
-}> = ({ videoTrack, supported, wait }) => {
   const { t } = useTranslation();
-  const noticeId = useId();
   const [rawEffect, setRawEffect] = useSetting(backgroundEffectSetting);
-  const offered = supported === true;
-  const selectedEffect = offered
-    ? serializeEffect(parseEffect(rawEffect))
-    : "none";
+  const selectedEffect = serializeEffect(parseEffect(rawEffect));
   const added = useBehavior(addedBackgrounds.added$);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [refusal, setRefusal] = useState<UnusableReason | "not-kept" | null>(
@@ -143,13 +79,6 @@ export const VideoEffectsPreviewContent: FC<{
   return (
     <main className={styles.page}>
       <h1 className={styles.title}>{t("video_effects.modal_title")}</h1>
-      <div className={styles.preview}>
-        {wait !== undefined ? (
-          <InlineSpinner size={32} />
-        ) : (
-          videoTrack !== null && <SelfPreview track={videoTrack} />
-        )}
-      </div>
       <BackgroundEffectGrid
         effects={[
           { id: "none", kind: "none", removable: false },
@@ -168,21 +97,15 @@ export const VideoEffectsPreviewContent: FC<{
           })),
         ]}
         selected={selectedEffect}
-        onSelect={
-          offered
-            ? (id): void => setRawEffect(serializeEffect(parseEffect(id)))
-            : undefined
-        }
-        settling={wait !== undefined}
-        describedBy={offered ? undefined : noticeId}
+        onSelect={(id): void => setRawEffect(serializeEffect(parseEffect(id)))}
         presentation="dialog"
         onAdd={
-          offered && (added?.length ?? 0) < maxAddedBackgrounds
+          (added?.length ?? 0) < maxAddedBackgrounds
             ? () => fileInputRef.current?.click()
             : undefined
         }
         addLabel={t("action.add_background_image")}
-        onRemove={offered ? onRemoveEffect : undefined}
+        onRemove={onRemoveEffect}
         removeLabel={t("action.remove")}
       />
       <input
@@ -196,11 +119,6 @@ export const VideoEffectsPreviewContent: FC<{
       {refusalText !== undefined && (
         <p className={styles.notice} role="alert">
           {refusalText}
-        </p>
-      )}
-      {!offered && (
-        <p id={noticeId} className={styles.notice}>
-          {t("background_effects.unavailable")}
         </p>
       )}
     </main>
