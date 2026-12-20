@@ -16,7 +16,7 @@ repositories {
 }
 
 android {
-    namespace = "io.element.android"
+    namespace = "io.element.android.call.embedded.plus"
 
     defaultConfig {
         compileSdk = 35
