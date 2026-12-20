@@ -163,7 +163,12 @@ const TrackAudio: FC<{
     if (element === null) return;
     track.attach(element);
     controls.setPlaybackStarted();
-    return (): void => track.detach(element);
+    return (): void => {
+      // Chromium can keep playing a removed track while another audio element
+      // plays. Disconnect this single-track element first (LiveKit #620).
+      element.srcObject = null;
+      track.detach(element);
+    };
   }, [track, element]);
   // A live microphone has no captions to offer
   // eslint-disable-next-line jsx-a11y/media-has-caption

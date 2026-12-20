@@ -109,15 +109,30 @@ export const onRingingChangedHandler$ = new BehaviorSubject<
   ((ringing: boolean) => void) | undefined
 >(undefined);
 
+let playbackStarted = false;
 let playbackStartedEmitted = false;
-export const setPlaybackStarted = (): void => {
-  if (!playbackStartedEmitted) {
+let playbackStartedHandler: (() => void) | undefined;
+
+function notifyPlaybackStarted(): void {
+  if (playbackStarted && !playbackStartedEmitted && playbackStartedHandler) {
     playbackStartedEmitted = true;
-    window.controls.onAudioPlaybackStarted?.();
+    playbackStartedHandler();
   }
+}
+
+export const setPlaybackStarted = (): void => {
+  playbackStarted = true;
+  notifyPlaybackStarted();
 };
 
 window.controls = {
+  get onAudioPlaybackStarted(): (() => void) | undefined {
+    return playbackStartedHandler;
+  },
+  set onAudioPlaybackStarted(handler: (() => void) | undefined) {
+    playbackStartedHandler = handler;
+    notifyPlaybackStarted();
+  },
   canEnterPip(): boolean {
     return setPipEnabled$.observed;
   },

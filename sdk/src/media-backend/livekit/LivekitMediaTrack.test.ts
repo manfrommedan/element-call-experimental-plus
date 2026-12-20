@@ -39,6 +39,7 @@ describe("createLivekitMediaTrack", () => {
   afterEach(() => {
     scope.end();
     vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
   it("describes the publication", () => {
@@ -93,6 +94,51 @@ describe("createLivekitMediaTrack", () => {
     scope.end();
     expect(publication.track!.detach).toHaveBeenCalledWith(element);
   });
+
+  it.each([false, true])(
+    "disconnects only an exclusive audio stream before replacing the subscribed track (shared=%s)",
+    (shared) => {
+      const previousMedia = {};
+      const previous = Object.assign(fakeTrack(), {
+        _mediaStreamTrack: previousMedia,
+      });
+      const { participant, publication, room, emitter } = fakes({
+        track: previous,
+        kind: Track.Kind.Audio,
+      });
+      class Stream {
+        public getTracks(): object[] {
+          return shared ? [previousMedia, {}] : [previousMedia];
+        }
+      }
+      vi.stubGlobal("MediaStream", Stream);
+      const element = document.createElement("audio");
+      const stream = new Stream();
+      Object.defineProperty(element, "srcObject", {
+        value: stream,
+        writable: true,
+      });
+      const track = createLivekitMediaTrack(
+        scope,
+        participant,
+        publication as unknown as TrackPublication,
+        room,
+      );
+      track.attach(element);
+      let sourceAtDetach: MediaProvider | null | undefined;
+      previous.detach.mockImplementation(() => {
+        sourceAtDetach = element.srcObject;
+      });
+
+      const replacement = fakeTrack();
+      publication.track = replacement;
+      emitter.emit(TrackEvent.Subscribed, replacement);
+
+      expect(previous.detach).toHaveBeenCalledExactlyOnceWith(element);
+      expect(sourceAtDetach).toBe(shared ? stream : null);
+      expect(replacement.attach).toHaveBeenCalledExactlyOnceWith(element);
+    },
+  );
 
   it("follows the mute state", () => {
     const { participant, publication, room, emitter } = fakes();

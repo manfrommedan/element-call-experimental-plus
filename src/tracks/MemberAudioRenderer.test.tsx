@@ -99,3 +99,44 @@ test("starts playing once the member's tracks arrive", () => {
   expect(queryAllByTestId("audio")).toHaveLength(1);
   expect(microphone.attach).toHaveBeenCalledTimes(1);
 });
+
+test("disconnects the old audio element before detaching a replaced microphone", () => {
+  const previous = mockAudioTrack({ id: "previous" });
+  const replacement = mockAudioTrack({ id: "replacement" });
+  const tracks$ = new BehaviorSubject<MockTracks>([previous]);
+  const { getByTestId } = renderMembers([{ id: "alice", tracks$ }]);
+  const audio = getByTestId("audio");
+  Object.defineProperty(audio, "srcObject", { value: {}, writable: true });
+  vi.mocked(previous.detach).mockImplementation((element) => {
+    expect(element.srcObject).toBeNull();
+  });
+
+  act(() => tracks$.next([replacement]));
+
+  expect(previous.detach).toHaveBeenCalledExactlyOnceWith(audio);
+  expect(replacement.attach).toHaveBeenCalledExactlyOnceWith(
+    getByTestId("audio"),
+  );
+});
+
+test("removing one microphone leaves the other participant playing on the same element", () => {
+  const leaving = mockAudioTrack({ id: "leaving" });
+  const staying = mockAudioTrack({ id: "staying" });
+  const leavingTracks$ = new BehaviorSubject<MockTracks>([leaving]);
+  const { getByTestId, getAllByTestId } = renderMembers([
+    { id: "alice", tracks$: leavingTracks$ },
+    { id: "bob", tracks$: new BehaviorSubject<MockTracks>([staying]) },
+  ]);
+  const activeStream = {};
+  const stayingAudio = getAllByTestId("audio")[1];
+  Object.defineProperty(stayingAudio, "srcObject", {
+    value: activeStream,
+    writable: true,
+  });
+
+  act(() => leavingTracks$.next(null));
+
+  expect(getByTestId("audio")).toBe(stayingAudio);
+  expect((stayingAudio as HTMLAudioElement).srcObject).toBe(activeStream);
+  expect(staying.detach).not.toHaveBeenCalled();
+});

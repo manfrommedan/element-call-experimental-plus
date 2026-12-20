@@ -96,13 +96,13 @@ export function createLivekitMediaTrack(
 
   let current = track$.value;
   track$.pipe(scope.bind()).subscribe((track) => {
-    for (const element of attached) current?.detach(element);
+    for (const element of attached) detachMediaTrack(current, element);
     current = track;
     applyAudioSettings(track);
     for (const element of attached) track?.attach(element);
   });
   scope.onEnd(() => {
-    for (const element of attached) current?.detach(element);
+    for (const element of attached) detachMediaTrack(current, element);
     attached.clear();
   });
 
@@ -128,7 +128,7 @@ export function createLivekitMediaTrack(
     },
     detach: (element) => {
       if (!attached.delete(element)) return;
-      current?.detach(element);
+      detachMediaTrack(current, element);
     },
   };
 
@@ -178,6 +178,24 @@ export function createLivekitMediaTrack(
     };
 
   return { ...base, kind: "video" };
+}
+
+function detachMediaTrack(
+  track: Track | undefined,
+  element: HTMLMediaElement,
+): void {
+  if (
+    track instanceof RemoteAudioTrack &&
+    typeof MediaStream !== "undefined" &&
+    element.srcObject instanceof MediaStream
+  ) {
+    const tracks = element.srcObject.getTracks();
+    // Stop Chromium's playout before LiveKit removes the only track (#620).
+    // Leave shared elements to LiveKit so we don't disconnect unrelated media.
+    if (tracks.length === 1 && tracks[0] === track.mediaStreamTrack)
+      element.srcObject = null;
+  }
+  track?.detach(element);
 }
 
 /**

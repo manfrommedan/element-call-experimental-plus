@@ -20,8 +20,8 @@ On mobile platforms (iOS, Android), web views do not reliably support selecting 
 - `controls.onAudioDeviceSelect: ((id: string) => void) | undefined` Callback called whenever the user or application selects a new audio output.
 - `controls.setAudioDevice(id: string): void` Sets the selected audio device in Element Call's menu. This should be used if the OS decides to automatically switch to Bluetooth, for example.
 - `controls.setAudioEnabled(enabled: boolean)` Enables/disables all audio output from the application. Output is enabled by default.
-- `controls.onAudioPlaybackStarted: ((id: string) => void) | undefined`: This will be called the first time we start
-  playing audio in the webview. It can be helpful to do device setup on the native app when the webviews audio is ready.
+- `controls.onAudioPlaybackStarted: (() => void) | undefined`: Called once when the webview starts setting up audio playback, or immediately on registration if that already happened.
+  This signals audio setup, not that a remote participant is already audible.
   In particular android is using it to setup the output channel so that the call volume can
   be controlled by the hardware volume rocker.
 
