@@ -8,6 +8,25 @@ Please see LICENSE in the repository root for full details.
 import { logger } from "matrix-js-sdk/lib/logger";
 import { BehaviorSubject, Subject } from "rxjs";
 
+export type CallFeedback =
+  | "connected"
+  | "reconnecting"
+  | "left"
+  | "timeout"
+  | "decline";
+
+export function notifyCallFeedback(feedback: CallFeedback): boolean {
+  const handler = window.controls.onCallFeedback;
+  if (!handler) return false;
+  try {
+    handler(feedback);
+    return true;
+  } catch {
+    logger.warn("Could not deliver call feedback to the host");
+    return false;
+  }
+}
+
 export interface Controls {
   canEnterPip(): boolean;
   enablePip(): void;
@@ -18,6 +37,7 @@ export interface Controls {
   setAudioDevice(id: string): void;
   onAudioDeviceSelect?: (id: string) => void;
   onAudioPlaybackStarted?: () => void;
+  onCallFeedback?: (feedback: CallFeedback) => void;
   /**
    * Called when a call starts and stops ringing, so that a host which can play a ringback of its
    * own does so. Web audio plays on the media stream, which on Android means the loudspeaker until

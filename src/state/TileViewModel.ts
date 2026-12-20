@@ -21,6 +21,11 @@ export class GridTileViewModel {
   public readonly id = createId();
   private readonly _showOutline$ = new BehaviorSubject(false);
   public readonly showOutline$: Behavior<boolean> = this._showOutline$;
+  private readonly _swapSpotlight$ = new BehaviorSubject<
+    (() => void) | undefined
+  >(undefined);
+  public readonly swapSpotlight$: Behavior<(() => void) | undefined> =
+    this._swapSpotlight$;
 
   public constructor(
     public readonly media$: Behavior<
@@ -30,6 +35,11 @@ export class GridTileViewModel {
 
   public setShowOutline(value: boolean): void {
     this._showOutline$.next(value);
+  }
+
+  public setSwapSpotlight(action: (() => void) | undefined): void {
+    if (this._swapSpotlight$.value !== action)
+      this._swapSpotlight$.next(action);
   }
 }
 

@@ -17,6 +17,7 @@ import {
   UserProfileIcon,
   VolumeOffSolidIcon,
   SwitchCameraSolidIcon,
+  FullScreenIcon,
 } from "@vector-im/compound-design-tokens/assets/web/icons";
 import {
   ContextMenu,
@@ -33,16 +34,15 @@ import {
   type ReactNode,
   type Ref,
   useCallback,
-  useRef,
   useState,
   useMemo,
 } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import { useReactionsSender } from "../reactions/useReactionsSender";
 import { Slider } from "../Slider";
-import { type LocalUserMediaViewModel } from "../state/media/LocalUserMediaViewModel";
-import { type RemoteUserMediaViewModel } from "../state/media/RemoteUserMediaViewModel";
+import { constant } from "../state/Behavior";
 import { type RingingMediaViewModel } from "../state/media/RingingMediaViewModel";
 import { type UserMediaViewModel } from "../state/media/UserMediaViewModel";
 import { type GridTileViewModel } from "../state/TileViewModel";
@@ -52,6 +52,10 @@ import { useMergedRefs } from "../useMergedRefs";
 import styles from "./GridTile.module.css";
 import { MediaView } from "./MediaView";
 import { RingingStatus } from "./RingingStatus";
+
+const false$ = constant(false);
+const noCameraSwitch$ = constant(null);
+const fullPlaybackVolume$ = constant(1);
 
 interface TileProps {
   ref?: Ref<HTMLDivElement>;
@@ -263,13 +267,13 @@ const UserMediaTile: FC<
 
 UserMediaTile.displayName = "UserMediaTile";
 
-interface LocalUserMediaTileProps extends TileProps {
-  vm: LocalUserMediaViewModel;
+interface GridUserMediaTileProps extends TileProps {
+  vm: UserMediaViewModel;
   showSpeakingIndicators: boolean;
   onOpenProfile: (() => void) | null;
 }
 
-const LocalUserMediaTile: FC<LocalUserMediaTileProps> = ({
+const GridUserMediaTile: FC<GridUserMediaTileProps> = ({
   ref,
   vm,
   onOpenProfile,
@@ -277,51 +281,44 @@ const LocalUserMediaTile: FC<LocalUserMediaTileProps> = ({
   ...props
 }) => {
   const { t } = useTranslation();
-  const mirror = useBehavior(vm.mirror$);
-  const alwaysShow = useBehavior(vm.alwaysShow$);
-  const switchCamera = useBehavior(vm.switchCamera$);
+  const mirror = useBehavior(vm.local ? vm.mirror$ : false$);
+  const alwaysShow = useBehavior(vm.local ? vm.alwaysShow$ : false$);
+  const switchCamera = useBehavior(
+    vm.local ? vm.switchCamera$ : noCameraSwitch$,
+  );
+  const waitingForMedia = useBehavior(vm.local ? false$ : vm.waitingForMedia$);
+  const playbackMuted = useBehavior(vm.local ? false$ : vm.playbackMuted$);
+  const playbackVolume = useBehavior(
+    vm.local ? fullPlaybackVolume$ : vm.playbackVolume$,
+  );
   const transport = useBehavior(vm.transport$);
 
   const latestAlwaysShow = useLatest(alwaysShow);
   const onSelectAlwaysShow = useCallback(
     (e: Event) => {
       e.preventDefault();
-      vm.setAlwaysShow(!latestAlwaysShow.current);
+      if (vm.local) vm.setAlwaysShow(!latestAlwaysShow.current);
     },
     [vm, latestAlwaysShow],
   );
-
-  const menuStart = useMemo(
-    () => (
-      <ToggleMenuItem
-        Icon={VisibilityOnIcon}
-        label={t("video_tile.always_show")}
-        checked={alwaysShow}
-        onSelect={onSelectAlwaysShow}
-      />
-    ),
-    [t, alwaysShow, onSelectAlwaysShow],
-  );
-  const menuEnd = useMemo(
-    () =>
-      onOpenProfile && (
-        <MenuItem
-          Icon={UserProfileIcon}
-          label={t("common.profile")}
-          onSelect={onOpenProfile}
-        />
-      ),
-    [t, onOpenProfile],
+  const onSelectMute = useCallback(
+    (e: Event) => {
+      e.preventDefault();
+      if (!vm.local) vm.togglePlaybackMuted();
+    },
+    [vm],
   );
 
+  const VolumeIcon = playbackMuted ? VolumeOffIcon : VolumeOnIcon;
   return (
     <UserMediaTile
       ref={ref}
       vm={vm}
-      playbackMuted={false}
+      waitingForMedia={waitingForMedia}
+      playbackMuted={playbackMuted}
       mirror={mirror}
       primaryButton={
-        switchCamera === null ? undefined : (
+        vm.local && switchCamera !== null ? (
           <button
             className={styles.switchCamera}
             aria-label={t("switch_camera")}
@@ -330,10 +327,50 @@ const LocalUserMediaTile: FC<LocalUserMediaTileProps> = ({
           >
             <SwitchCameraSolidIcon aria-hidden width={20} height={20} />
           </button>
+        ) : undefined
+      }
+      menuStart={
+        vm.local ? (
+          <ToggleMenuItem
+            Icon={VisibilityOnIcon}
+            label={t("video_tile.always_show")}
+            checked={alwaysShow}
+            onSelect={onSelectAlwaysShow}
+          />
+        ) : (
+          <>
+            <ToggleMenuItem
+              Icon={MicOffIcon}
+              label={t("video_tile.mute_for_me")}
+              checked={playbackMuted}
+              onSelect={onSelectMute}
+            />
+            {/* TODO: Figure out how to make this slider keyboard accessible */}
+            <MenuItem as="div" Icon={VolumeIcon} label={null} onSelect={null}>
+              <Slider
+                className={styles.volumeSlider}
+                label={t("video_tile.volume")}
+                value={playbackVolume}
+                onValueChange={vm.adjustPlaybackVolume}
+                onValueCommit={vm.commitPlaybackVolume}
+                min={0}
+                max={1}
+                step={0.01}
+              />
+            </MenuItem>
+          </>
         )
       }
-      menuStart={menuStart}
-      menuEnd={menuEnd}
+      menuEnd={
+        vm.local &&
+        onOpenProfile && (
+          <MenuItem
+            Icon={UserProfileIcon}
+            label={t("common.profile")}
+            onSelect={onOpenProfile}
+          />
+        )
+      }
       focusable={focusable}
       transport={transport}
       {...props}
@@ -341,71 +378,7 @@ const LocalUserMediaTile: FC<LocalUserMediaTileProps> = ({
   );
 };
 
-LocalUserMediaTile.displayName = "LocalUserMediaTile";
-
-interface RemoteUserMediaTileProps extends TileProps {
-  vm: RemoteUserMediaViewModel;
-  showSpeakingIndicators: boolean;
-}
-
-const RemoteUserMediaTile: FC<RemoteUserMediaTileProps> = ({
-  ref,
-  vm,
-  ...props
-}) => {
-  const { t } = useTranslation();
-  const waitingForMedia = useBehavior(vm.waitingForMedia$);
-  const playbackMuted = useBehavior(vm.playbackMuted$);
-  const playbackVolume = useBehavior(vm.playbackVolume$);
-  const transport = useBehavior(vm.transport$);
-
-  const onSelectMute = useCallback(
-    (e: Event) => {
-      e.preventDefault();
-      vm.togglePlaybackMuted();
-    },
-    [vm],
-  );
-
-  const VolumeIcon = playbackMuted ? VolumeOffIcon : VolumeOnIcon;
-
-  return (
-    <UserMediaTile
-      ref={ref}
-      vm={vm}
-      waitingForMedia={waitingForMedia}
-      playbackMuted={playbackMuted}
-      mirror={false}
-      menuStart={
-        <>
-          <ToggleMenuItem
-            Icon={MicOffIcon}
-            label={t("video_tile.mute_for_me")}
-            checked={playbackMuted}
-            onSelect={onSelectMute}
-          />
-          {/* TODO: Figure out how to make this slider keyboard accessible */}
-          <MenuItem as="div" Icon={VolumeIcon} label={null} onSelect={null}>
-            <Slider
-              className={styles.volumeSlider}
-              label={t("video_tile.volume")}
-              value={playbackVolume}
-              onValueChange={vm.adjustPlaybackVolume}
-              onValueCommit={vm.commitPlaybackVolume}
-              min={0}
-              max={1}
-              step={0.01}
-            />
-          </MenuItem>
-        </>
-      }
-      transport={transport}
-      {...props}
-    />
-  );
-};
-
-RemoteUserMediaTile.displayName = "RemoteUserMediaTile";
+GridUserMediaTile.displayName = "GridUserMediaTile";
 
 interface GridTileProps {
   ref?: Ref<HTMLDivElement>;
@@ -430,52 +403,65 @@ export const GridTile: FC<GridTileProps> = ({
   showOutline,
   onOpenProfile,
   className,
+  focusable,
   ...props
 }) => {
-  const ourRef = useRef<HTMLDivElement | null>(null);
-  const ref = useMergedRefs(ourRef, theirRef);
+  const { t } = useTranslation();
+  const [overlayContainer, setOverlayContainer] =
+    useState<HTMLDivElement | null>(null);
+  const ref = useMergedRefs(setOverlayContainer, theirRef);
   const media = useBehavior(vm.media$);
   const displayName = useBehavior(media.displayName$);
   const mxcAvatarUrl = useBehavior(media.mxcAvatarUrl$);
+  const swapSpotlight = useBehavior(vm.swapSpotlight$);
+  const overlayAction =
+    swapSpotlight &&
+    overlayContainer &&
+    createPortal(
+      <button
+        type="button"
+        className={styles.swapSpotlight}
+        aria-label={t("video_tile.swap_spotlight")}
+        disabled={!focusable}
+        onClick={(event) => {
+          event.stopPropagation();
+          swapSpotlight();
+        }}
+      >
+        <FullScreenIcon aria-hidden width={20} height={20} />
+      </button>,
+      overlayContainer,
+    );
 
-  if (media.type === "ringing") {
-    return (
-      <RingingMediaTile
-        ref={ref}
-        vm={media}
-        displayName={displayName}
-        mxcAvatarUrl={mxcAvatarUrl}
-        showStatus={showRingingStatus}
-        className={classNames(className, { [styles.outline]: showOutline })}
-        {...props}
-      />
-    );
-  } else if (media.local) {
-    return (
-      <LocalUserMediaTile
-        ref={ref}
-        vm={media}
-        showSpeakingIndicators={showSpeakingIndicators}
-        onOpenProfile={onOpenProfile}
-        displayName={displayName}
-        mxcAvatarUrl={mxcAvatarUrl}
-        className={classNames(className, { [styles.outline]: showOutline })}
-        {...props}
-      />
-    );
-  } else {
-    return (
-      <RemoteUserMediaTile
-        ref={ref}
-        vm={media}
-        showSpeakingIndicators={showSpeakingIndicators}
-        displayName={displayName}
-        mxcAvatarUrl={mxcAvatarUrl}
-        className={classNames(className, { [styles.outline]: showOutline })}
-        {...props}
-      />
-    );
-  }
+  return (
+    <>
+      {media.type === "ringing" ? (
+        <RingingMediaTile
+          ref={ref}
+          vm={media}
+          displayName={displayName}
+          mxcAvatarUrl={mxcAvatarUrl}
+          showStatus={showRingingStatus}
+          focusable={focusable}
+          className={classNames(className, { [styles.outline]: showOutline })}
+          {...props}
+        />
+      ) : (
+        <GridUserMediaTile
+          ref={ref}
+          vm={media}
+          showSpeakingIndicators={showSpeakingIndicators}
+          onOpenProfile={onOpenProfile}
+          focusable={focusable}
+          displayName={displayName}
+          mxcAvatarUrl={mxcAvatarUrl}
+          className={classNames(className, { [styles.outline]: showOutline })}
+          {...props}
+        />
+      )}
+      {overlayAction}
+    </>
+  );
 };
 
 GridTile.displayName = "GridTile";

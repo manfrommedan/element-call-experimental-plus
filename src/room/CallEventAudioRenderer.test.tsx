@@ -50,6 +50,8 @@ vitest.mock("../rtcSessionHelpers", async (importOriginal) => ({
 
 afterEach(() => {
   vitest.clearAllMocks();
+  window.controls.onCallFeedback = undefined;
+  window.history.pushState({}, "", "/");
 });
 
 let playSound: MockedFunction<
@@ -116,6 +118,60 @@ test("plays a sound when a user leaves", () => {
     rtcMemberships$.next([localRtcMember]);
   });
   expect(playSound).toBeCalledWith("left");
+});
+
+test("phone voice uses its leave cue without a duplicate join cue", () => {
+  window.history.pushState({}, "", "/?phoneVoiceLayout=true");
+  const { vm, rtcMemberships$ } = getBasicCallViewModelEnvironment([
+    local,
+    alice,
+    bob,
+  ]);
+  render(<CallEventAudioRenderer vm={vm} />);
+
+  act(() => {
+    rtcMemberships$.next([localRtcMember, aliceRtcMember, bobRtcMember]);
+  });
+  expect(playSound).not.toHaveBeenCalledWith("join");
+
+  act(() => {
+    rtcMemberships$.next([localRtcMember]);
+  });
+  expect(playSound).toHaveBeenCalledWith("voiceLeft");
+});
+
+test("phone voice offers leave feedback to the host first", () => {
+  window.history.pushState({}, "", "/?phoneVoiceLayout=true");
+  window.controls.onCallFeedback = vitest.fn();
+  const { vm, rtcMemberships$ } = getBasicCallViewModelEnvironment([
+    local,
+    alice,
+  ]);
+  render(<CallEventAudioRenderer vm={vm} />);
+
+  act(() => {
+    rtcMemberships$.next([localRtcMember]);
+  });
+  expect(window.controls.onCallFeedback).toHaveBeenCalledExactlyOnceWith(
+    "left",
+  );
+  expect(playSound).not.toHaveBeenCalledWith("voiceLeft");
+});
+
+test("phone voice suppresses host leave feedback while muted", () => {
+  window.history.pushState({}, "", "/?phoneVoiceLayout=true");
+  window.controls.onCallFeedback = vitest.fn();
+  const { vm, rtcMemberships$ } = getBasicCallViewModelEnvironment([
+    local,
+    alice,
+  ]);
+  render(<CallEventAudioRenderer vm={vm} muted />);
+
+  act(() => {
+    rtcMemberships$.next([localRtcMember]);
+  });
+  expect(window.controls.onCallFeedback).not.toHaveBeenCalled();
+  expect(playSound).not.toHaveBeenCalledWith("voiceLeft");
 });
 
 test("does not play a sound before the call is successful", () => {

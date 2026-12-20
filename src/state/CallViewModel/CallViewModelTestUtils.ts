@@ -88,6 +88,8 @@ export interface CallViewModelInputs {
   roomMembers: RoomMember[];
   /** The user IDs the room marks as functional members (bots). */
   functionalMembers: string[];
+  /** The local camera's facing mode. */
+  facingMode$?: Behavior<"user" | "environment" | undefined>;
   /** Whether the local transport is connected. */
   connected$: Behavior<boolean>;
   speaking: Map<Participant, Behavior<boolean>>;
@@ -115,6 +117,7 @@ export function withCallViewModel(mode: MatrixRTCMode) {
         daveRTL,
       ],
       functionalMembers = [],
+      facingMode$ = constant(undefined),
       connected$ = constant(true),
       speaking = new Map(),
       videoEnabled = new Map(),
@@ -187,6 +190,7 @@ export function withCallViewModel(mode: MatrixRTCMode) {
       });
       const camera = mockVideoTrack({
         source: "camera",
+        facingMode$: participant === localParticipant ? facingMode$ : undefined,
         muted$: scope.behavior(
           (videoEnabled.get(participant) ?? constant(false)).pipe(
             map((enabled) => !enabled),

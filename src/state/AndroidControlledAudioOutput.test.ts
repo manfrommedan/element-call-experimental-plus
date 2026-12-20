@@ -236,7 +236,10 @@ describe("Test mappings", () => {
 
     expect(availableDevices).toEqual(
       new Map([
-        [BT_HEADSET_DEVICE.id, { type: "name", name: BT_HEADSET_DEVICE.name }],
+        [
+          BT_HEADSET_DEVICE.id,
+          { type: "headphones", name: BT_HEADSET_DEVICE.name },
+        ],
         [
           USB_HEADSET_DEVICE.id,
           { type: "name", name: USB_HEADSET_DEVICE.name },

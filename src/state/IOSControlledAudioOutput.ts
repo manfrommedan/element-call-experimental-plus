@@ -56,11 +56,12 @@ export class IOSControlledAudioOutput implements MediaDevice<
       (availableRaw, iosDeviceMenu) => {
         const available = new Map<string, AudioOutputDeviceLabel>(
           availableRaw.map(
-            ({ id, name, isEarpiece, isSpeaker /*,isExternalHeadset*/ }) => {
+            ({ id, name, isEarpiece, isSpeaker, isExternalHeadset }) => {
               let deviceLabel: AudioOutputDeviceLabel;
-              // if (isExternalHeadset) // Do we want this?
               if (isEarpiece) deviceLabel = { type: "earpiece" };
               else if (isSpeaker) deviceLabel = { type: "speaker" };
+              else if (isExternalHeadset)
+                deviceLabel = { type: "headphones", name };
               else deviceLabel = { type: "name", name };
               return [id, deviceLabel];
             },
@@ -98,7 +99,10 @@ export class IOSControlledAudioOutput implements MediaDevice<
         ),
       ],
       (available, preferredId) => {
-        const id = preferredId ?? this.chooseDefaultId(available);
+        const id =
+          preferredId !== undefined && available.has(preferredId)
+            ? preferredId
+            : this.chooseDefaultId(available);
         return id === undefined
           ? undefined
           : { id, virtualEarpiece: id === EARPIECE_CONFIG_ID };

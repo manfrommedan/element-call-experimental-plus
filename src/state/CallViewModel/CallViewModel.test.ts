@@ -31,6 +31,7 @@ import {
 import { test, vi, onTestFinished, it, describe, expect } from "vitest";
 
 import { MatrixRTCMode } from "../../config/ConfigOptions.ts";
+import { backgroundEffect as backgroundEffectSetting } from "../../settings/settings";
 import { computeUrlParams } from "../../UrlParams.ts";
 import { getValue } from "../../utils/observable.ts";
 import {
@@ -550,6 +551,89 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
       );
     });
   });
+
+  test.each([false, true])(
+    "phone video PiP swaps without moving the overlay or reconnecting only when opted in (%s)",
+    (phoneVideoPipSwap) => {
+      const viewSize$ = new BehaviorSubject({ width: 380, height: 700 });
+      const sharingScreen$ = new BehaviorSubject(false);
+      withCallViewModel(
+        {
+          remoteParticipants$: constant([aliceParticipant]),
+          roomMembers: [local, alice],
+          rtcMembers$: constant([localRtcMember, aliceRtcMember]),
+          videoEnabled: new Map([[localParticipant, constant(true)]]),
+          sharingScreen: new Map([[aliceParticipant, sharingScreen$]]),
+          viewSize$,
+        },
+        (vm, _, { rtcParticipation }) => {
+          const currentPair = (): Extract<
+            Layout,
+            { type: "one-on-one-mobile" }
+          > => {
+            const layout = vm.layout$.value;
+            if (layout.type !== "one-on-one-mobile")
+              throw new Error(`Unexpected layout ${layout.type}`);
+            return layout;
+          };
+
+          const initial = currentPair();
+          expect(
+            initial.spotlight.media$.value.map((media) => media.id),
+          ).toEqual([`${aliceId}:0`]);
+          const pip = initial.pip!;
+          if (!phoneVideoPipSwap) {
+            expect(pip.vm.swapSpotlight$.value).toBeUndefined();
+            return;
+          }
+          pip.onDrag({ x: 0, y: 0, xRatio: 0, yRatio: 0, endOfGesture: true });
+          expect(pip.alignment$.value).toEqual({
+            inline: "start",
+            block: "start",
+          });
+          expect(
+            currentPair().spotlight.media$.value.map((media) => media.id),
+          ).toEqual([`${aliceId}:0`]);
+
+          const swap = pip.vm.swapSpotlight$.value!;
+          swap();
+          expect(
+            currentPair().spotlight.media$.value.map((media) => media.id),
+          ).toEqual([`${localId}:0`]);
+          expect(currentPair().pip?.vm.media$.value.id).toBe(`${aliceId}:0`);
+          expect(currentPair().pip?.vm.id).toBe(pip.vm.id);
+          expect(currentPair().pip?.alignment$.value).toEqual({
+            inline: "start",
+            block: "start",
+          });
+
+          viewSize$.next({ width: 700, height: 380 });
+          expect(
+            currentPair().spotlight.media$.value.map((media) => media.id),
+          ).toEqual([`${localId}:0`]);
+          expect(currentPair().pip?.alignment$.value).toEqual({
+            inline: "start",
+            block: "start",
+          });
+          currentPair().pip?.vm.swapSpotlight$.value?.();
+          expect(
+            currentPair().spotlight.media$.value.map((media) => media.id),
+          ).toEqual([`${aliceId}:0`]);
+
+          sharingScreen$.next(true);
+          expect(vm.layout$.value.type).not.toBe("one-on-one-mobile");
+          swap(); // A disappearing PiP can still have a queued click.
+          sharingScreen$.next(false);
+          expect(
+            currentPair().spotlight.media$.value.map((media) => media.id),
+          ).toEqual([`${aliceId}:0`]);
+          expect(rtcParticipation.leave).not.toHaveBeenCalled();
+          expect(rtcParticipation.publish).not.toHaveBeenCalled();
+        },
+        { phoneVideoPipSwap },
+      );
+    },
+  );
 
   test("one-on-one mobile layout shows name tags in room with 3 members", () => {
     withTestScheduler(({ expectObservable }) => {
@@ -1786,6 +1870,36 @@ describe("a camera with a video processor", () => {
   const cameraHandler = (setHandler: {
     mock: { calls: [Handler][] };
   }): Handler => setHandler.mock.calls[1][0];
+
+  it("suspends the processor on the rear camera without changing the selection", async () => {
+    backgroundEffectSetting.setValue("blur");
+    onTestFinished(() => backgroundEffectSetting.setValue("none"));
+    const facingMode$ = new BehaviorSubject<"user" | "environment">("user");
+    let camera!: LocalVideoMediaTrack;
+    withCallViewModel(
+      { facingMode$ },
+      (vm) => {
+        camera = vm.camera$.value!;
+        expect(camera.setProcessor).toHaveBeenLastCalledWith(processor);
+        facingMode$.next("environment");
+      },
+      {
+        backgroundEffectsState$: constant({
+          supported: true,
+          processor,
+        }),
+      },
+    );
+    await flushPromises();
+    expect(camera.setProcessor).toHaveBeenLastCalledWith(undefined);
+    expect(backgroundEffectSetting.getValue()).toBe("blur");
+
+    backgroundEffectSetting.setValue("image:arc");
+    facingMode$.next("user");
+    await flushPromises();
+    expect(camera.setProcessor).toHaveBeenLastCalledWith(processor);
+    expect(backgroundEffectSetting.getValue()).toBe("image:arc");
+  });
 
   it("starts each camera track with the processor", () => {
     const muteStates = mockMuteStates();

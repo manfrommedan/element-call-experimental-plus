@@ -70,7 +70,7 @@ export interface OneOnOneMobileLayoutMedia {
   type: "one-on-one-mobile";
   edgeToEdge: true;
   spotlight: UserMediaViewModel | RingingMediaViewModel;
-  pip?: LocalUserMediaViewModel;
+  pip?: UserMediaViewModel;
 }
 
 export interface PipLayoutMedia {

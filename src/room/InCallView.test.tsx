@@ -128,15 +128,22 @@ beforeEach(() => {
 });
 interface CreateInCallViewArgs {
   mediaDevices?: ECMediaDevices;
+  cameraFacingMode$?: BehaviorSubject<"user" | "environment" | undefined>;
+  videoEnabled?: boolean;
   callViewModelOptions?: Partial<CallViewModelOptions>;
   /** If true, wraps the rendered tree in an AppBar provider */
   withAppBar?: boolean;
 }
 function createInCallView(args: CreateInCallViewArgs = {}): RenderResult & {
   vm: CallViewModel;
+  videoEnabled$: { value: boolean };
 } {
   const mediaDevices = args.mediaDevices ?? mockMediaDevices({});
   const muteState = mockMuteStates();
+  if (args.videoEnabled)
+    Object.defineProperty(muteState.video, "enabled$", {
+      value: new BehaviorSubject(true),
+    });
   const {
     vm,
     footerVm,
@@ -150,6 +157,11 @@ function createInCallView(args: CreateInCallViewArgs = {}): RenderResult & {
     mediaDevices,
     args.callViewModelOptions,
   );
+
+  if (args.cameraFacingMode$)
+    Object.defineProperty(vm, "cameraFacingMode$", {
+      value: args.cameraFacingMode$,
+    });
 
   const inCallView = (
     <InCallView
@@ -179,6 +191,7 @@ function createInCallView(args: CreateInCallViewArgs = {}): RenderResult & {
   return {
     ...renderResult,
     vm,
+    videoEnabled$: muteState.video.enabled$,
   };
 }
 
@@ -188,6 +201,26 @@ describe("InCallView", () => {
       const { container } = createInCallView();
       expect(container).toMatchSnapshot();
     });
+  });
+
+  it("shows face light only while the front camera is active", () => {
+    const cameraFacingMode$ = new BehaviorSubject<
+      "user" | "environment" | undefined
+    >("user");
+    const { vm, videoEnabled$ } = createInCallView({
+      cameraFacingMode$,
+      videoEnabled: true,
+    });
+    expect(videoEnabled$.value).toBe(true);
+    act(() => vm.faceLight.setFaceLight(true));
+    expect(screen.getByTestId("face-light-overlay")).toBeInTheDocument();
+
+    act(() => cameraFacingMode$.next("environment"));
+    expect(screen.queryByTestId("face-light-overlay")).toBeNull();
+    expect(vm.faceLight.faceLight$.value).toBe(true);
+
+    act(() => cameraFacingMode$.next("user"));
+    expect(screen.getByTestId("face-light-overlay")).toBeInTheDocument();
   });
 
   describe("the camera shortcut in low bandwidth mode", () => {

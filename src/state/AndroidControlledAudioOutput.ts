@@ -423,8 +423,9 @@ export class AndroidControlledAudioOutput implements MediaDevice<
 
 // Utilities
 function mapDeviceToLabel(device: OutputDevice): AudioOutputDeviceLabel {
-  const { name, isEarpiece, isSpeaker } = device;
+  const { name, isEarpiece, isSpeaker, isExternalHeadset } = device;
   if (isEarpiece) return { type: "earpiece" };
-  else if (isSpeaker) return { type: "speaker" };
-  else return { type: "name", name };
+  if (isSpeaker) return { type: "speaker" };
+  if (isExternalHeadset) return { type: "headphones", name };
+  return { type: "name", name };
 }

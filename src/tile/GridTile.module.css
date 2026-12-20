@@ -71,6 +71,28 @@ borders don't support gradients */
     var(--cpd-color-border-interactive-secondary);
 }
 
+.swapSpotlight {
+  grid-area: content;
+  align-self: start;
+  justify-self: end;
+  z-index: 1;
+  margin: var(--cpd-space-1x);
+  inline-size: var(--cpd-space-11x);
+  block-size: var(--cpd-space-11x);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--cpd-radius-pill-effect);
+  background: var(--cpd-color-bg-canvas-default);
+  color: var(--cpd-color-text-primary);
+}
+
+.swapSpotlight:focus-visible {
+  outline: var(--cpd-border-width-2) solid var(--cpd-color-border-focused);
+  outline-offset: calc(-1 * var(--cpd-border-width-2));
+}
+
 @media (hover: hover) {
   .tile:hover {
     outline: var(--cpd-border-width-2) solid

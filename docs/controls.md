@@ -24,6 +24,9 @@ On mobile platforms (iOS, Android), web views do not reliably support selecting 
   This signals audio setup, not that a remote participant is already audible.
   In particular android is using it to setup the output channel so that the call volume can
   be controlled by the hardware volume rocker.
+- `controls.onCallFeedback: ((feedback: "connected" | "reconnecting" | "left" | "timeout" | "decline") => void) | undefined`:
+  Optional local cues for phone-style calls. Hosts should play them on the
+  existing call route without changing that route or publishing the sound.
 
 ## Element Call button delegation
 

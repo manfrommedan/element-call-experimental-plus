@@ -304,7 +304,9 @@
   "version": "{{productName}} version: {{version}}",
   "video_effects": {
     "button_label": "Effects",
+    "face_light_front_camera_required": "Face light is available only with the front camera.",
     "face_light_label": "Face light",
+    "face_light_video_disabled": "Turn on your camera to use face light.",
     "modal_title": "Video effects"
   },
   "video_tile": {
@@ -317,6 +319,7 @@
     "mute_for_me": "Mute for me",
     "muted_for_me": "Muted for me",
     "screen_share_volume": "Screen share volume",
+    "swap_spotlight": "Swap large and small video",
     "volume": "Volume",
     "waiting_for_media": "Waiting for media…"
   },
@@ -326,6 +329,9 @@
     "audio_output_headphones": "Headphones",
     "audio_output_picker_title": "Audio output",
     "audio_output_unnamed": "Audio device {{number}}",
+    "declined": "Call declined",
+    "no_answer": "No answer",
+    "phase_connecting": "Connecting audio…",
     "phase_ringing": "Ringing…",
     "regular_call": "Regular call",
     "speakerphone": "Speakerphone"

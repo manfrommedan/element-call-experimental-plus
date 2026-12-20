@@ -10,7 +10,7 @@ import { BlurIcon } from "@vector-im/compound-design-tokens/assets/web/icons";
 import { IconButton, Tooltip } from "@vector-im/compound-web";
 import { type ReactNode, useEffect, useMemo } from "react";
 import { BehaviorSubject } from "rxjs";
-import { expect, fn } from "storybook/test";
+import { expect, fn, screen } from "storybook/test";
 
 import { AppBar, useAppBarSecondaryButton, useAppBarTitle } from "../AppBar";
 import { SettingsIconButton } from "../button/Button";
@@ -97,6 +97,7 @@ interface PreviewProps {
   sheetOpen: boolean;
   selectedEffect: string;
   faceLight: boolean;
+  faceLightUnavailableReason?: "frontCameraRequired" | "videoDisabled";
   groupLandscape?: boolean;
   effectsAvailable?: boolean;
 }
@@ -105,6 +106,7 @@ function MobileVideoCallInner({
   sheetOpen,
   selectedEffect,
   faceLight,
+  faceLightUnavailableReason,
   groupLandscape = false,
   effectsAvailable = true,
 }: PreviewProps): ReactNode {
@@ -112,9 +114,10 @@ function MobileVideoCallInner({
     const faceLight$ = new BehaviorSubject(false);
     return {
       faceLight$,
+      unavailableReason$: new BehaviorSubject(faceLightUnavailableReason),
       setFaceLight: (enabled: boolean): void => faceLight$.next(enabled),
     };
-  }, []);
+  }, [faceLightUnavailableReason]);
   useEffect(() => {
     faceLightVm.setFaceLight(faceLight);
   }, [faceLight, faceLightVm]);
@@ -361,6 +364,23 @@ export const FaceLightActive: Story = {
     sheetOpen: false,
     selectedEffect: "image:arc",
     faceLight: true,
+  },
+};
+
+export const FaceLightUnavailableOnRearCamera: Story = {
+  args: {
+    sheetOpen: true,
+    selectedEffect: "none",
+    faceLight: true,
+    faceLightUnavailableReason: "frontCameraRequired",
+  },
+  play: async (): Promise<void> => {
+    await expect(
+      screen.getByRole("checkbox", { name: "Face light" }),
+    ).toBeDisabled();
+    await expect(
+      screen.getByText("Face light is available only with the front camera."),
+    ).toBeInTheDocument();
   },
 };
 

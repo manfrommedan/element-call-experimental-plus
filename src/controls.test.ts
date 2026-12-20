@@ -34,3 +34,23 @@ test("notifies an already registered host only once after playback starts", asyn
 
   expect(onPlaybackStarted).toHaveBeenCalledExactlyOnceWith();
 });
+
+test("only forwards call feedback when the host supports it", async () => {
+  const { notifyCallFeedback } = await import("./controls");
+  expect(notifyCallFeedback("timeout")).toBe(false);
+
+  const onCallFeedback = vi.fn();
+  window.controls.onCallFeedback = onCallFeedback;
+
+  expect(notifyCallFeedback("timeout")).toBe(true);
+  expect(onCallFeedback).toHaveBeenCalledExactlyOnceWith("timeout");
+});
+
+test("a failing feedback bridge leaves the caller free to use its fallback", async () => {
+  const { notifyCallFeedback } = await import("./controls");
+  window.controls.onCallFeedback = () => {
+    throw new Error("host unavailable");
+  };
+
+  expect(notifyCallFeedback("timeout")).toBe(false);
+});

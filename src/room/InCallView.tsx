@@ -454,7 +454,11 @@ export const InCallView: FC<InCallViewProps> = ({
 
   const phoneVoiceMode = useBehavior(vm.phoneVoiceMode$);
   const videoEnabled = useBehavior(muteStates.video.enabled$);
+  const cameraFacingMode = useBehavior(vm.cameraFacingMode$);
   const faceLight = useBehavior(vm.faceLight.faceLight$);
+  const faceLightUnavailableReason = useBehavior(
+    vm.faceLight.unavailableReason$,
+  );
   const ringingVm = useBehavior(vm.ringingVm$);
   const remoteMembers = useBehavior(vm.remoteMembers$);
   const participantCount = useBehavior(vm.participantCount$);
@@ -618,15 +622,17 @@ export const InCallView: FC<InCallViewProps> = ({
   // We need to use a non-modal toast to avoid trapping focus within the toast.
   // However, a non-modal toast will not render any background overlay on its
   // own, so we must render one manually.
+  const showFooter = useBehavior(footerVm.showFooter$);
+  const showReconnectingToast = reconnecting && !(phoneVoiceMode && showFooter);
   const reconnectingToast = (
     <>
       <div
         className={classNames(overlayStyles.bg, overlayStyles.animate)}
-        data-state={reconnecting ? "open" : "closed"}
+        data-state={showReconnectingToast ? "open" : "closed"}
       />
       <Toast
         onDismiss={onDismissReconnectingToast}
-        open={reconnecting}
+        open={showReconnectingToast}
         modal={false}
       >
         {t("common.reconnecting")}
@@ -720,7 +726,6 @@ export const InCallView: FC<InCallViewProps> = ({
     };
   }, [gridBounds$]);
 
-  const showFooter = useBehavior(footerVm.showFooter$);
   const renderContent = (): JSX.Element => {
     if (layout.type === "pip") {
       return (
@@ -827,7 +832,7 @@ export const InCallView: FC<InCallViewProps> = ({
     if (!showAppBarEffectsButton) setEffectsOpen(false);
   }, [showAppBarEffectsButton]);
   const hasActiveVideoEffect =
-    faceLight ||
+    (faceLight && faceLightUnavailableReason === undefined) ||
     (cameraBackgroundEffect !== undefined && cameraBackgroundEffect !== "none");
 
   const appBarSecondaryButtons = useMemo(
@@ -893,7 +898,7 @@ export const InCallView: FC<InCallViewProps> = ({
       {reconnectingToast}
       {screenShareToast}
       {earpieceOverlay}
-      {faceLight && videoEnabled && (
+      {faceLight && videoEnabled && cameraFacingMode !== "environment" && (
         <div
           className={styles.faceLight}
           aria-hidden="true"
@@ -943,6 +948,7 @@ export const InCallView: FC<InCallViewProps> = ({
             onTabChange={setSettingsTab}
             developerSettingsVm={developerSettingsVm}
             faceLightVm={vm.faceLight}
+            cameraFacingMode$={vm.cameraFacingMode$}
             mediaConnections={mediaConnections.map((connection) => ({
               connection,
               local: connection === localConnection,

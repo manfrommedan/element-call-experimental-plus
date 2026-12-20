@@ -191,8 +191,20 @@ export function createCameraMenuViewModel(
     distinctUntilChanged(),
   );
   const slow = !supportsModernBackgroundProcessors();
-  const offered$ = combineLatest([disableSwitcher$, supported$]).pipe(
-    map(([switcherDisabled, supported]) => !switcherDisabled && supported),
+  const frontCamera$ = camera$.pipe(
+    switchMap((camera) => camera?.facingMode$ ?? of(undefined)),
+    map((facingMode) => facingMode !== "environment"),
+    distinctUntilChanged(),
+  );
+  const offered$ = combineLatest([
+    disableSwitcher$,
+    supported$,
+    frontCamera$,
+  ]).pipe(
+    map(
+      ([switcherDisabled, supported, frontCamera]) =>
+        !switcherDisabled && supported && frontCamera,
+    ),
   );
   const refusal$ = new BehaviorSubject<BackgroundImageRefusal | undefined>(
     undefined,
@@ -229,9 +241,13 @@ export function createCameraMenuViewModel(
     ),
     select$: constant(mediaDevices.videoInput.select),
     backgroundEffect$: scope.behavior(
-      combineLatest([backgroundEffectSetting.value$, supported$]).pipe(
-        map(([raw, supported]) =>
-          supported ? serializeEffect(parseEffect(raw)) : "none",
+      combineLatest([
+        backgroundEffectSetting.value$,
+        supported$,
+        frontCamera$,
+      ]).pipe(
+        map(([raw, supported, frontCamera]) =>
+          supported && frontCamera ? serializeEffect(parseEffect(raw)) : "none",
         ),
       ),
     ),

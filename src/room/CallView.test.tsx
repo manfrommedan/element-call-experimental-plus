@@ -9,7 +9,13 @@ Please see LICENSE in the repository root for full details.
 // changed (it no longer manages the connection to the same extent), so they may
 // need extra work to adapt.
 
-import { render, waitFor, screen, act } from "@testing-library/react";
+import {
+  render,
+  waitFor,
+  screen,
+  act,
+  fireEvent,
+} from "@testing-library/react";
 import userEvent, {
   PointerEventsCheckLevel,
 } from "@testing-library/user-event";
@@ -32,6 +38,7 @@ import {
 } from "vitest";
 
 import { type CallMatrixBackend } from "../CallMatrixBackend";
+import { setAudioEnabled$ } from "../controls";
 import {
   type HostBridge,
   HostBridgeProvider,
@@ -329,6 +336,53 @@ test("Should not ask the host to close when auto leave due to error", async () =
   await flushPromises();
   // But then we do not ask to be closed automatically
   expect(close).not.toHaveBeenCalled();
+});
+
+test("phone voice fallback waits for the decline sound before closing", async () => {
+  onTestFinished(() => {
+    vi.useRealTimers();
+    window.history.pushState({}, "", "/");
+    window.controls.onCallFeedback = undefined;
+  });
+  window.history.pushState({}, "", "/?phoneVoiceLayout=true");
+  window.controls.onCallFeedback = undefined;
+  const close = vi.fn();
+  let finishSound!: () => void;
+  playSound.mockReturnValue(
+    new Promise<void>((resolve) => {
+      finishSound = resolve;
+    }),
+  );
+  vi.mocked(ActiveCall).mockImplementation(({ onLeft }) => (
+    <button onClick={() => onLeft("decline")}>Decline</button>
+  ));
+  await createCallView({ ...nullHostBridge, close });
+  vi.useFakeTimers();
+
+  fireEvent.click(screen.getByText("Decline"));
+  expect(playSound).toHaveBeenCalledExactlyOnceWith("voiceDecline");
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(screen.getByText("Call declined")).toBeInTheDocument();
+  expect(close).not.toHaveBeenCalled();
+
+  finishSound();
+  await act(async () => vi.runAllTimersAsync());
+  expect(close).toHaveBeenCalledOnce();
+});
+
+test("changing host audio output does not replace the active call leave handler", async () => {
+  onTestFinished(() => act(() => setAudioEnabled$.next(true)));
+  await createCallView(nullHostBridge);
+  await screen.findByText("Leave");
+  const activeCall = vi.mocked(ActiveCall);
+  const initialLeave = activeCall.mock.lastCall?.[0].onLeft;
+  expect(initialLeave).toBeDefined();
+  const initialRenderCount = activeCall.mock.calls.length;
+
+  act(() => setAudioEnabled$.next(false));
+
+  expect(activeCall.mock.calls.length).toBeGreaterThan(initialRenderCount);
+  expect(activeCall.mock.lastCall?.[0].onLeft).toBe(initialLeave);
 });
 
 test.skip("CallView leaves the session when an error occurs", async () => {

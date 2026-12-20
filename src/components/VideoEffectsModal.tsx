@@ -11,6 +11,7 @@ import {
   CheckboxControl,
   InlineField,
   InlineSpinner,
+  HelpMessage,
   Label,
   Root as Form,
 } from "@vector-im/compound-web";
@@ -32,6 +33,7 @@ import {
   backgroundEffect as backgroundEffectSetting,
   useSetting,
 } from "../settings/settings";
+import { type Behavior, constant } from "../state/Behavior";
 import { type FaceLightViewModel } from "../state/FaceLight";
 import {
   parseEffect,
@@ -86,6 +88,9 @@ const VideoEffectsControls: FC<PanelProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [localFaceLight$] = useState(() => new BehaviorSubject(false));
   const faceLight = useBehavior(faceLightVm?.faceLight$ ?? localFaceLight$);
+  const faceLightUnavailableReason = useBehavior(
+    faceLightVm?.unavailableReason$ ?? constant(undefined),
+  );
 
   const onFileChange = useCallback(
     (e: ChangeEvent<HTMLInputElement>): void => {
@@ -149,6 +154,7 @@ const VideoEffectsControls: FC<PanelProps> = ({
               control={
                 <CheckboxControl
                   checked={faceLight}
+                  disabled={faceLightUnavailableReason !== undefined}
                   onChange={(e): void => {
                     if (faceLightVm) faceLightVm.setFaceLight(e.target.checked);
                     else localFaceLight$.next(e.target.checked);
@@ -157,6 +163,16 @@ const VideoEffectsControls: FC<PanelProps> = ({
               }
             >
               <Label>{t("video_effects.face_light_label")}</Label>
+              {faceLightUnavailableReason === "frontCameraRequired" && (
+                <HelpMessage>
+                  {t("video_effects.face_light_front_camera_required")}
+                </HelpMessage>
+              )}
+              {faceLightUnavailableReason === "videoDisabled" && (
+                <HelpMessage>
+                  {t("video_effects.face_light_video_disabled")}
+                </HelpMessage>
+              )}
             </InlineField>
           </Form>
         </div>
@@ -259,16 +275,20 @@ export const VideoEffectsModal: FC<ModalProps> = ({
  */
 export const VideoEffectsSettingsSection: FC<{
   faceLightVm?: FaceLightViewModel;
-}> = ({ faceLightVm }) => {
+  cameraFacingMode$?: Behavior<"user" | "environment" | undefined>;
+}> = ({ faceLightVm, cameraFacingMode$ }) => {
   const { t } = useTranslation();
   const { supported, wait } = useBackgroundEffects();
+  const cameraFacingMode = useBehavior(
+    cameraFacingMode$ ?? constant(undefined),
+  );
   const [rawEffect, setRawEffect] = useSetting(backgroundEffectSetting);
   const added = useBehavior(addedBackgrounds.added$);
   const [refusal, setRefusal] = useState<
     UnusableReason | "not-kept" | undefined
   >(undefined);
 
-  const offered = supported === true;
+  const offered = supported === true && cameraFacingMode !== "environment";
   const selectedEffect = offered
     ? serializeEffect(parseEffect(rawEffect))
     : "none";

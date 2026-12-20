@@ -365,6 +365,7 @@ export const computeUrlParams = (search = "", hash = ""): UrlParams => {
     noiseSuppression: parser.getFlagParam("noiseSuppression", true),
     echoCancellation: parser.getFlagParam("echoCancellation", true),
     phoneVoiceLayout: parser.getFlag("phoneVoiceLayout"),
+    phoneVideoPipSwap: parser.getFlag("phoneVideoPipSwap"),
   };
 
   // Log the final configuration for debugging purposes.

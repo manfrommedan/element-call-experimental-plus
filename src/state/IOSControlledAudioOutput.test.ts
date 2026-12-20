@@ -50,6 +50,7 @@ const SPEAKER: OutputDevice = {
 const HEADSET: OutputDevice = {
   id: "bt",
   name: "AirPods",
+  isExternalHeadset: true,
 };
 
 let testScope: ObservableScope;
@@ -148,6 +149,28 @@ describe("Explicit selection", () => {
     // ...until the user explicitly picks the speaker.
     output.select(SPEAKER.id);
     expect(selected()).toEqual({ id: SPEAKER.id, virtualEarpiece: false });
+  });
+
+  it("falls back when the selected headset is removed", () => {
+    const output = new IOSControlledAudioOutput(
+      constant(false),
+      testScope,
+      RTC_CALL_INTENT_AUDIO,
+    );
+    const selected = latestSelection(output);
+    availableOutputDevices$.next([HEADSET, SPEAKER]);
+    output.select(HEADSET.id);
+    expect(selected()).toEqual({ id: HEADSET.id, virtualEarpiece: false });
+
+    availableOutputDevices$.next([SPEAKER]);
+
+    expect(selected()).toEqual({
+      id: EARPIECE_CONFIG_ID,
+      virtualEarpiece: true,
+    });
+    expect(window.controls.onAudioDeviceSelect).toHaveBeenLastCalledWith(
+      EARPIECE_CONFIG_ID,
+    );
   });
 
   it("a host selection overrides the earpiece default", () => {

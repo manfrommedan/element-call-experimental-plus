@@ -6,6 +6,7 @@ Please see LICENSE in the repository root for full details.
 */
 
 import { act, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { RTC_CALL_INTENT_AUDIO } from "matrix-js-sdk/lib/matrixrtc";
 import { BehaviorSubject } from "rxjs";
 import { test, expect, vi } from "vitest";
@@ -18,6 +19,7 @@ import {
   createRingingMedia,
   type RingingMediaViewModel,
 } from "../state/media/RingingMediaViewModel";
+import { type UserMediaViewModel } from "../state/media/UserMediaViewModel";
 import { GridTileViewModel } from "../state/TileViewModel";
 import {
   mockRtcMembership,
@@ -75,6 +77,60 @@ test("GridTile displays remote media", async () => {
   expect(await axe(container)).toHaveNoViolations();
   // Name should be visible
   screen.getByText("Alice");
+});
+
+test("the PiP swap action keeps focus while the participant changes", async () => {
+  const remote = mockRemoteMedia(
+    mockRtcMembership("@alice:example.org", "AAAA"),
+    { rawDisplayName: "Alice" },
+    [],
+  );
+  const local = mockLocalMedia(
+    mockRtcMembership("@bob:example.org", "BBBB"),
+    { rawDisplayName: "Bob" },
+    [],
+    mockMediaDevices({}),
+  );
+  const media$ = new BehaviorSubject<UserMediaViewModel>(remote);
+  const vm = new GridTileViewModel(media$);
+  const firstSwap = vi.fn();
+  const secondSwap = vi.fn();
+  vm.setSwapSpotlight(firstSwap);
+  render(
+    <ReactionsSenderProvider vm={callVm} room={fakeRoom} client={fakeClient}>
+      <GridTile
+        vm={vm}
+        onOpenProfile={null}
+        targetWidth={88}
+        targetHeight={132}
+        showSpeakingIndicators
+        showNameTags
+        showRingingStatus={false}
+        showOutline
+        focusable
+      />
+    </ReactionsSenderProvider>,
+  );
+  const name = "Swap large and small video";
+  const button = screen.getByRole("button", { name });
+  const tile = screen.getByTestId("videoTile");
+  button.focus();
+  const user = userEvent.setup();
+  await user.keyboard("{Enter}");
+  expect(firstSwap).toHaveBeenCalledOnce();
+
+  act(() => {
+    media$.next(local);
+    vm.setSwapSpotlight(secondSwap);
+  });
+  expect(screen.getByTestId("videoTile")).toBe(tile);
+  expect(screen.getByRole("button", { name })).toBe(button);
+  expect(button).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(secondSwap).toHaveBeenCalledOnce();
+
+  act(() => vm.setSwapSpotlight(undefined));
+  expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
 });
 
 test("GridTile displays local media", async () => {

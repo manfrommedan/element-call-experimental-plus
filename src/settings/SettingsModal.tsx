@@ -23,6 +23,7 @@ import { useHostBridge } from "../HostBridge";
 import { useMediaDevices } from "../MediaDevicesContext";
 import { Modal } from "../Modal";
 import { Slider } from "../Slider";
+import { type Behavior, constant } from "../state/Behavior";
 import { type FaceLightViewModel } from "../state/FaceLight";
 import { iosDeviceMenu$ } from "../state/MediaDevices";
 import { type ViewModel } from "../state/ViewModel.ts";
@@ -96,6 +97,7 @@ interface Props {
    */
   developerSettingsVm?: ViewModel<DeveloperSettingsSnapshot>;
   faceLightVm?: FaceLightViewModel;
+  cameraFacingMode$?: Behavior<"user" | "environment" | undefined>;
 }
 
 export const defaultSettingsTab: SettingsTab = "audio";
@@ -110,8 +112,13 @@ export const SettingsModal: FC<Props> = ({
   mediaConnections,
   developerSettingsVm = outOfCallDeveloperSettingsTabViewModel,
   faceLightVm,
+  cameraFacingMode$,
 }) => {
   const { t } = useTranslation();
+  const cameraFacingMode = useBehavior(
+    cameraFacingMode$ ?? constant(undefined),
+  );
+  const backgroundEffectsOffered = cameraFacingMode !== "environment";
 
   // Generate a `Checkbox` input to turn blur on or off.
   const BlurCheckbox: React.FC = (): ReactNode => {
@@ -130,7 +137,7 @@ export const SettingsModal: FC<Props> = ({
             name="activateBackgroundBlur"
             control={
               <CheckboxControl
-                checked={blurActive}
+                checked={backgroundEffectsOffered && blurActive}
                 onChange={(b): void =>
                   setEffect(
                     serializeEffect({
@@ -138,7 +145,7 @@ export const SettingsModal: FC<Props> = ({
                     }),
                   )
                 }
-                disabled={!supported}
+                disabled={!supported || !backgroundEffectsOffered}
               />
             }
           >
@@ -246,7 +253,10 @@ export const SettingsModal: FC<Props> = ({
         </Form>
         <Separator />
         <BlurCheckbox />
-        <VideoEffectsSettingsSection faceLightVm={faceLightVm} />
+        <VideoEffectsSettingsSection
+          faceLightVm={faceLightVm}
+          cameraFacingMode$={cameraFacingMode$}
+        />
         <LowBandwidthModeSwitch vm={developerSettingsVm} />
       </>
     ),

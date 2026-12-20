@@ -147,6 +147,9 @@ export const CallFooter: FC<FooterProps> = ({
     cameraMenuVm.selectBackgroundEffect$,
   );
   const faceLight = useBehavior(faceLightVm?.faceLight$ ?? constant(false));
+  const faceLightUnavailableReason = useBehavior(
+    faceLightVm?.unavailableReason$ ?? constant(undefined),
+  );
   const [effectsOpen, setEffectsOpen] = useState(false);
 
   const showMobileEffectsButton =
@@ -159,7 +162,7 @@ export const CallFooter: FC<FooterProps> = ({
     if (!showMobileEffectsButton) setEffectsOpen(false);
   }, [showMobileEffectsButton]);
   const hasActiveVideoEffect =
-    faceLight ||
+    (faceLight && faceLightUnavailableReason === undefined) ||
     (cameraBackgroundEffect !== undefined && cameraBackgroundEffect !== "none");
 
   const buttons: JSX.Element[] = [];

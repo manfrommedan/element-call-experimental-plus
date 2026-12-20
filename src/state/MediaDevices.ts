@@ -38,6 +38,7 @@ export type DeviceLabel =
 
 export type AudioOutputDeviceLabel =
   | DeviceLabel
+  | { type: "headphones"; name: string }
   | { type: "speaker" }
   | { type: "earpiece" }
   | { type: "default"; name: string | null };

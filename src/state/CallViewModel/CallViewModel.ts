@@ -71,7 +71,6 @@ import {
   type ReactionOption,
 } from "../../reactions";
 import {
-  backgroundEffect as backgroundEffectSetting,
   duplicateTiles,
   playReactionsSound,
   showReactions,
@@ -143,6 +142,7 @@ import {
 } from "./CallNotificationLifecycle.ts";
 import { createFunctionalMembers$ } from "./FunctionalMembers.ts";
 import { createReconnectingReason$ } from "./reconnectingReason";
+import { createVoiceCallPhase$, type VoiceCallPhase } from "./voiceCallPhase";
 
 /** How a call captures and encodes the tracks it publishes. */
 export interface CaptureSettings {
@@ -265,6 +265,7 @@ export interface CallViewModelOptions {
   controlledAudioDevices?: boolean;
   /** Phone-style classic call layout, opted in by the host via `?phoneVoiceLayout=true`. */
   phoneVoiceLayout?: boolean;
+  phoneVideoPipSwap?: boolean;
   autoLeaveWhenOthersLeft?: boolean;
   /**
    * If the call is started in a way where we want it to behave like a telephone usecase
@@ -300,6 +301,7 @@ export function callViewModelOptionsFromParams(
   | "hideScreensharing"
   | "controlledAudioDevices"
   | "phoneVoiceLayout"
+  | "phoneVideoPipSwap"
 > {
   return {
     header: params.header,
@@ -307,6 +309,7 @@ export function callViewModelOptionsFromParams(
     hideScreensharing: params.hideScreensharing,
     controlledAudioDevices: params.controlledAudioDevices,
     phoneVoiceLayout: params.phoneVoiceLayout,
+    phoneVideoPipSwap: params.phoneVideoPipSwap,
   };
 }
 
@@ -427,6 +430,8 @@ export interface CallViewModel {
   localMember$: Behavior<LocalRTCMember | null>;
   /** Our own camera track, while one is published. */
   camera$: Behavior<LocalVideoMediaTrack | undefined>;
+  /** The published camera's facing mode, undefined while no camera is published. */
+  cameraFacingMode$: Behavior<"user" | "environment" | undefined>;
   remoteMembers$: Behavior<RemoteRTCMember[]>;
   /** The media connections the participation holds, for the developer panel. */
   mediaConnections$: Behavior<BackendConnection[]>;
@@ -510,6 +515,7 @@ export interface CallViewModel {
 
   /** Connected once, and currently not: to the homeserver, the session or the media transport. */
   reconnecting$: Behavior<boolean>;
+  voiceCallPhase$: Behavior<VoiceCallPhase>;
   phoneVoiceMode$: Behavior<boolean>;
 }
 
@@ -560,9 +566,6 @@ export function createCallViewModel$(
       processor: undefined,
     }),
   } = options;
-  const videoProcessor$ = scope.behavior(
-    backgroundEffectsState$.pipe(map(({ processor }) => processor)),
-  );
   // Resolves once it is known whether the processor builds
   const processorKnown = async (): Promise<unknown> =>
     firstValueFrom(
@@ -590,6 +593,20 @@ export function createCallViewModel$(
     localTracks$,
     "screenShare",
   ) as Behavior<LocalVideoMediaTrack | undefined>;
+  const cameraFacingMode$ = scope.behavior(
+    camera$.pipe(
+      switchMap((camera) => camera?.facingMode$ ?? of(undefined)),
+      distinctUntilChanged(),
+    ),
+  );
+  const videoProcessor$ = scope.behavior(
+    combineLatest([backgroundEffectsState$, cameraFacingMode$]).pipe(
+      map(([{ processor }, facingMode]) =>
+        facingMode === "environment" ? undefined : processor,
+      ),
+      distinctUntilChanged(),
+    ),
+  );
 
   const processorAttached = followProcessor(
     scope,
@@ -640,29 +657,6 @@ export function createCallViewModel$(
     logger,
   );
   followDevice(scope, camera$, mediaDevices.videoInput, "camera", logger);
-
-  let effectBeforeRearCamera:
-    | ReturnType<typeof backgroundEffectSetting.getValue>
-    | undefined;
-  camera$
-    .pipe(
-      switchMap((camera) => camera?.facingMode$ ?? of(undefined)),
-      scope.bind(),
-      distinctUntilChanged(),
-    )
-    .subscribe((facingMode) => {
-      const selectedEffect = backgroundEffectSetting.getValue();
-      if (facingMode === "environment") {
-        if (selectedEffect !== "none") {
-          effectBeforeRearCamera = selectedEffect;
-          backgroundEffectSetting.setValue("none");
-        }
-      } else if (facingMode === "user" && effectBeforeRearCamera) {
-        backgroundEffectSetting.setValue(effectBeforeRearCamera);
-        effectBeforeRearCamera = undefined;
-      }
-    });
-  scope.onEnd(() => backgroundEffectSetting.setValue("none"));
 
   // A camera wanted at the join was left out of it while the processor was
   // prepared (see initialPublishRequests), and is published once that is known
@@ -1538,21 +1532,25 @@ export function createCallViewModel$(
   // are visible, and loop the data back into the layouts with a Subject.
   const visibleTiles$ = new Subject<number>();
   const setVisibleTiles = (value: number): void => visibleTiles$.next(value);
+  const spotlightSelfFor$ =
+    new BehaviorSubject<RemoteUserMediaViewModel | null>(null);
 
   const layoutInternals$ = scope.behavior<LayoutScanState & { layout: Layout }>(
     combineLatest([
       layoutMedia$,
       visibleTiles$.pipe(startWith(Infinity), distinctUntilChanged()),
+      spotlightSelfFor$,
     ]).pipe(
       scan<
-        [LayoutMedia, number],
+        [LayoutMedia, number, RemoteUserMediaViewModel | null],
         LayoutScanState & { layout: Layout },
         LayoutScanState
       >(
-        ({ tiles: prevTiles }, [media, visibleTiles]) => {
+        ({ tiles: prevTiles }, [media, visibleTiles, spotlightSelfFor]) => {
           let layout: Layout;
           let newTiles: TileStore;
           let pip: GridTileViewModel | undefined;
+          let swapSpotlight: (() => void) | undefined;
           switch (media.type) {
             case "grid":
             case "spotlight-landscape":
@@ -1580,14 +1578,31 @@ export function createCallViewModel$(
               );
               pip = layout.pip.vm;
               break;
-            case "one-on-one-mobile":
+            case "one-on-one-mobile": {
+              const local = media.pip;
+              const remote = media.spotlight;
+              const canSwap =
+                options.phoneVideoPipSwap &&
+                local?.local &&
+                remote.type === "user" &&
+                !remote.local;
+              const swapped = canSwap && spotlightSelfFor === remote;
               [layout, newTiles] = oneOnOneMobileLayout(
-                media,
+                swapped ? { ...media, spotlight: local, pip: remote } : media,
                 portraitPipTile,
                 prevTiles,
               );
               pip = layout.pip?.vm;
+              if (canSwap) {
+                swapSpotlight = () => {
+                  if (layoutMedia$.value !== media) return;
+                  spotlightSelfFor$.next(
+                    spotlightSelfFor$.value === remote ? null : remote,
+                  );
+                };
+              }
               break;
+            }
             case "phone-voice":
               [layout, newTiles] = phoneVoiceLayout(media, prevTiles);
               break;
@@ -1598,6 +1613,7 @@ export function createCallViewModel$(
 
           for (const tile of newTiles.gridTiles) {
             tile.setShowOutline(tile === pip);
+            tile.setSwapSpotlight(tile === pip ? swapSpotlight : undefined);
           }
 
           return { layout, tiles: newTiles };
@@ -1828,7 +1844,19 @@ export function createCallViewModel$(
     });
 
   return {
-    faceLight: createFaceLightViewModel(scope),
+    faceLight: createFaceLightViewModel(
+      scope,
+      scope.behavior(
+        combineLatest([muteStates.video.enabled$, cameraFacingMode$]).pipe(
+          map(([videoEnabled, facingMode]) => {
+            if (!videoEnabled) return "videoDisabled" as const;
+            if (facingMode === "environment")
+              return "frontCameraRequired" as const;
+            return undefined;
+          }),
+        ),
+      ),
+    ),
     autoLeave$: autoLeave$,
     ringingVm$: ringingMedia$,
     ringingStatusLocation: header === HeaderStyle.AppBar ? "app_bar" : "tile",
@@ -1838,6 +1866,7 @@ export function createCallViewModel$(
     toggleScreenSharing: toggleScreenSharing,
     sharingScreen$: sharingScreen$,
     camera$,
+    cameraFacingMode$,
 
     tapScreen: (): void => screenTap$.next(),
     tapControls: (): void => controlsTap$.next(),
@@ -1897,6 +1926,11 @@ export function createCallViewModel$(
     earpieceMode$: earpieceMode$,
     audioOutputSwitcher$: audioOutputSwitcher$,
     reconnecting$,
+    voiceCallPhase$: createVoiceCallPhase$(
+      scope,
+      rtcParticipation,
+      reconnecting$,
+    ),
     phoneVoiceMode$,
     screenShareError$,
     dismissScreenShareError: (): void => screenShareError$.next(null),

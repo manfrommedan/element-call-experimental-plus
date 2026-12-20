@@ -106,14 +106,19 @@ export function followProcessor(
   videoProcessor$: Behavior<VideoProcessor | undefined>,
   logger: Logger,
 ): () => Promise<void> {
-  let attached = Promise.resolve();
+  let attached: Promise<void> | undefined;
   combineLatest([camera$, videoProcessor$])
     .pipe(scope.bind())
     .subscribe(([camera, processor]) => {
-      attached =
-        camera?.setProcessor(processor).catch((e) => {
+      const attach = async (): Promise<void> => {
+        if (camera === undefined) return;
+        try {
+          await camera.setProcessor(processor);
+        } catch (e) {
           logger.error("Failed to set the video processor", e);
-        }) ?? Promise.resolve();
+        }
+      };
+      attached = attached?.then(attach) ?? attach();
     });
   return async () => attached;
 }

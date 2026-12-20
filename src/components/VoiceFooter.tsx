@@ -35,6 +35,7 @@ import { type AudioOutputDeviceLabel } from "../state/MediaDevices";
 import { type MuteStates } from "../state/MuteStates";
 import { useUrlParams } from "../UrlParams";
 import { useBehavior } from "../useBehavior";
+import { useVoiceCallFeedback } from "./useVoiceCallFeedback";
 import styles from "./VoiceFooter.module.css";
 
 // Cap so a denied CAMERA permission doesn't leave the spinner stuck.
@@ -88,8 +89,15 @@ export const VoiceFooter: FC<Props> = ({
   );
   const ringingVm = useBehavior(vm.ringingVm$);
   const ringing = ringingVm !== null;
-  const isWaitingForRemote = participantCount <= 1;
-  const elapsedSeconds = useElapsedSeconds(!isWaitingForRemote);
+  const phase = useBehavior(vm.voiceCallPhase$);
+  const connected = phase === "connected";
+  const elapsedSeconds = useElapsedSeconds(connected);
+  const status =
+    phase === "reconnecting"
+      ? t("common.reconnecting")
+      : phase === "waiting" && ringing
+        ? t("voice_layout.phase_ringing")
+        : t("voice_layout.phase_connecting");
 
   const { controlledAudioDevices } = useUrlParams();
   const mediaDevices = useMediaDevices();
@@ -101,7 +109,8 @@ export const VoiceFooter: FC<Props> = ({
   const [pickerOpen, setPickerOpen] = useState(false);
 
   useOutgoingRingback(ringing, controlledAudioDevices);
-  useConnectHaptic(participantCount > 1);
+  useVoiceCallFeedback(vm.voiceCallPhase$);
+  useConnectHaptic(connected);
   useNotifyHostOnRemoteJoined(participantCount > 1);
 
   // Optimistic-pending until videoEnabled catches up or the timeout fires.
@@ -229,13 +238,14 @@ export const VoiceFooter: FC<Props> = ({
     <>
       <div
         className={classNames(styles.timer, {
-          [styles.timerStatus]: isWaitingForRemote,
+          [styles.timerStatus]: !connected,
         })}
-        aria-live="polite"
       >
-        {isWaitingForRemote
-          ? t("voice_layout.phase_ringing")
-          : formatTimer(elapsedSeconds)}
+        {connected ? (
+          <span role="timer">{formatTimer(elapsedSeconds)}</span>
+        ) : (
+          <span role="status">{status}</span>
+        )}
       </div>
       <div className={styles.footer} ref={ref}>
         <div className={styles.row}>
@@ -371,6 +381,7 @@ function describeOutputLabel(
       return t("voice_layout.speakerphone");
     case "earpiece":
       return t("voice_layout.regular_call");
+    case "headphones":
     case "name":
       return label.name;
     case "default":
@@ -388,7 +399,7 @@ function outputKindOf(label: AudioOutputDeviceLabel): OutputKind {
       return "speaker";
     case "earpiece":
       return "earpiece";
-    case "name":
+    case "headphones":
       return "headphones";
     default:
       return "default";

@@ -64,6 +64,7 @@ describe("VideoEffectsModal", () => {
     const faceLight$ = new BehaviorSubject(false);
     const faceLightVm = {
       faceLight$,
+      unavailableReason$: new BehaviorSubject(undefined),
       setFaceLight: (enabled: boolean): void => faceLight$.next(enabled),
     };
     render(
@@ -92,5 +93,31 @@ describe("VideoEffectsModal", () => {
     await user.click(faceLightToggle);
     expect(faceLight$.value).toBe(true);
     expect(faceLightToggle).toBeChecked();
+  });
+
+  it("disables face light while the active camera cannot use it", () => {
+    const faceLight$ = new BehaviorSubject(true);
+    const faceLightVm = {
+      faceLight$,
+      unavailableReason$: new BehaviorSubject<"frontCameraRequired">(
+        "frontCameraRequired",
+      ),
+      setFaceLight: (enabled: boolean): void => faceLight$.next(enabled),
+    };
+    render(
+      <TooltipProvider>
+        <VideoEffectsModal
+          open
+          onDismiss={vi.fn()}
+          vm={makeCameraMenuVm()}
+          faceLightVm={faceLightVm}
+        />
+      </TooltipProvider>,
+    );
+
+    expect(screen.getByRole("checkbox", { name: "Face light" })).toBeDisabled();
+    expect(
+      screen.getByText("Face light is available only with the front camera."),
+    ).toBeInTheDocument();
   });
 });

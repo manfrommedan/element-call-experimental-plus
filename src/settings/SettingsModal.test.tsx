@@ -9,6 +9,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "@vector-im/compound-web";
 import { type MatrixClient } from "matrix-js-sdk";
+import { BehaviorSubject } from "rxjs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MediaDevicesContext } from "../MediaDevicesContext";
@@ -37,6 +38,7 @@ const noDevices = {
 
 function renderVideoTab(
   developerSettingsVm?: ViewModel<DeveloperSettingsSnapshot>,
+  cameraFacingMode$?: BehaviorSubject<"user" | "environment" | undefined>,
 ): void {
   render(
     <TooltipProvider>
@@ -60,6 +62,7 @@ function renderVideoTab(
             } as unknown as MatrixClient
           }
           developerSettingsVm={developerSettingsVm}
+          cameraFacingMode$={cameraFacingMode$}
         />
       </MediaDevicesContext>
     </TooltipProvider>,
@@ -93,6 +96,19 @@ describe("SettingsModal", () => {
     expect(blurControl()).not.toBeChecked();
 
     await user.click(blurControl());
+    expect(backgroundEffect.getValue()).toBe("blur");
+  });
+
+  it("keeps the saved background but suspends its controls on the rear camera", () => {
+    backgroundEffect.setValue("blur");
+    renderVideoTab(
+      undefined,
+      new BehaviorSubject<"user" | "environment" | undefined>("environment"),
+    );
+
+    expect(blurControl()).toBeDisabled();
+    expect(blurControl()).not.toBeChecked();
+    expect(screen.getByRole("radio", { name: "Blur" })).toBeDisabled();
     expect(backgroundEffect.getValue()).toBe("blur");
   });
 

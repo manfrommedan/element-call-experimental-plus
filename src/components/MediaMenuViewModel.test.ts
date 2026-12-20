@@ -183,6 +183,26 @@ describe("createCameraMenuViewModel", () => {
     expect(backgroundEffectSetting.getValue()).toBe("blur");
   });
 
+  it("suspends effects on the rear camera without changing the selection", () => {
+    backgroundEffectSetting.setValue("blur");
+    const facingMode$ = new BehaviorSubject<"user" | "environment">("user");
+    const camera = mockVideoTrack({ facingMode$ });
+    const vm = cameraMenu({ camera$: constant(camera) });
+    expect(vm.backgroundEffect$.value).toBe("blur");
+
+    facingMode$.next("environment");
+    expect(vm.backgroundEffect$.value).toBe("none");
+    expect(vm.selectBackgroundEffect$.value).toBeUndefined();
+    expect(vm.backgroundEffectNotice$.value).toBe("unavailable");
+    expect(backgroundEffectSetting.getValue()).toBe("blur");
+
+    backgroundEffectSetting.setValue("image:arc");
+    facingMode$.next("user");
+    expect(vm.backgroundEffect$.value).toBe("image:arc");
+    expect(vm.selectBackgroundEffect$.value).toBeDefined();
+    expect(backgroundEffectSetting.getValue()).toBe("image:arc");
+  });
+
   it("saves the effect chosen, and none for one not on offer", () => {
     const vm = cameraMenu();
     vm.selectBackgroundEffect$.value!("image:arc");

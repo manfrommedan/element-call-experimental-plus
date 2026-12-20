@@ -33,13 +33,16 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
+import { useTranslation } from "react-i18next";
 import { type Observable } from "rxjs";
 
 import { PosthogAnalytics } from "../analytics/PosthogAnalytics";
 import { useAppBarTitle } from "../AppBar.tsx";
 import { type CallMatrixBackend } from "../CallMatrixBackend.ts";
+import { notifyCallFeedback } from "../controls";
 import { E2eeType } from "../e2ee/e2eeType";
 import {
   saveKeyForRoom,
@@ -72,6 +75,7 @@ import {
   callEventAudioSounds,
   type CallEventSounds,
 } from "./CallEventAudioRenderer";
+import styles from "./CallView.module.css";
 import { GroupCallErrorBoundary } from "./GroupCallErrorBoundary.tsx";
 import { ActiveCall } from "./InCallView";
 import { InviteModal } from "./InviteModal";
@@ -333,6 +337,7 @@ const LoadedCallView: FC<LoadedProps> = ({
   const hostControlsLifetime = hostBridge.close !== undefined;
 
   const muteAllAudio = useBehavior(muteAllAudio$);
+  const { t } = useTranslation();
   const leaveSoundContext = useLatest(
     useAudioContext<CallEventSounds>({
       sounds: callEventAudioSounds,
@@ -367,7 +372,12 @@ const LoadedCallView: FC<LoadedProps> = ({
   const { displayName, avatarUrl } = useProfile(client);
   const roomName = useRoomName(room);
   const roomAvatar = useRoomAvatar(room);
-  const { returnToLobby, password: passwordFromUrl, header } = useUrlParams();
+  const {
+    returnToLobby,
+    password: passwordFromUrl,
+    header,
+    phoneVoiceLayout,
+  } = useUrlParams();
 
   // Save the password once we start the groupCallView
   useEffect(() => {
@@ -488,6 +498,11 @@ const LoadedCallView: FC<LoadedProps> = ({
 
   // TODO refactor this + "joined" to just one callState
   const [left, setLeft] = useState(false);
+  const [outgoingCallEnd, setOutgoingCallEnd] = useState<
+    "timeout" | "decline" | null
+  >(null);
+  const outgoingCallEndDelay = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(outgoingCallEndDelay.current), []);
 
   const leaveToHome = useLeaveToHome();
 
@@ -503,11 +518,34 @@ const LoadedCallView: FC<LoadedProps> = ({
           // already plays the "left" sound when the remote participant's media
           // disappears. We play it here silenced (volumeOverwrite = 0) so we have the right duration in the audioPromise.
           // (which is what delays asking the host to close us)
-          audioPromise = leaveSoundContext.current?.playSound("left", 0);
+          audioPromise = leaveSoundContext.current?.playSound(
+            phoneVoiceLayout ? "voiceLeft" : "left",
+            0,
+          );
           break;
         case "timeout":
         case "decline":
-          audioPromise = leaveSoundContext.current?.playSound(reason);
+          if (phoneVoiceLayout) {
+            setOutgoingCallEnd(reason);
+            const statusDelay = new Promise<void>((resolve) => {
+              outgoingCallEndDelay.current = window.setTimeout(resolve, 900);
+            });
+            audioPromise = statusDelay;
+            if (!muteAllAudio$.value && !notifyCallFeedback(reason)) {
+              const sound = leaveSoundContext.current
+                ?.playSound(
+                  reason === "decline" ? "voiceDecline" : "voiceTimeout",
+                )
+                .catch((e) => {
+                  logger.warn("Failed to play the outgoing call end sound", e);
+                });
+              audioPromise = Promise.all([statusDelay, sound]).then(
+                () => undefined,
+              );
+            }
+          } else {
+            audioPromise = leaveSoundContext.current?.playSound(reason);
+          }
           break;
         default:
           audioPromise = leaveSoundContext.current?.playSound("left");
@@ -570,6 +608,7 @@ const LoadedCallView: FC<LoadedProps> = ({
     [
       setJoined,
       leaveSoundContext,
+      phoneVoiceLayout,
       hostBridge,
       hostControlsLifetime,
       room.roomId,
@@ -689,7 +728,15 @@ const LoadedCallView: FC<LoadedProps> = ({
     }
   } else if (left && hostControlsLifetime) {
     // Left, and the host decides what happens next:
-    body = returnToLobby ? lobbyView : null;
+    body = returnToLobby
+      ? lobbyView
+      : outgoingCallEnd && (
+          <p className={styles.outgoingCallEnd} role="status">
+            {outgoingCallEnd === "timeout"
+              ? t("voice_layout.no_answer")
+              : t("voice_layout.declined")}
+          </p>
+        );
   } else if (preload || skipLobby) {
     // Not in the call yet: waiting for the host to say when, or about to join
     body = null;

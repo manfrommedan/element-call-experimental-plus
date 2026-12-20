@@ -326,6 +326,7 @@ export const MediaMuteAndSwitchButton: FC<MediaMuteAndSwitchButtonProps> = ({
     numbered: (n: number) => string,
   ): string => {
     switch (label.type) {
+      case "headphones":
       case "name":
         return label.name;
       case "number":
