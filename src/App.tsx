@@ -41,6 +41,7 @@ import { Initializer } from "./initializer";
 import { LeaveToHomeProvider } from "./LeaveToHomeContext";
 import { MediaDevicesContext } from "./MediaDevicesContext";
 import { RoomPage } from "./room/RoomPage";
+import { VideoEffectsPreview } from "./room/VideoEffectsPreview";
 import { useRootElement } from "./RootElementContext";
 import { type AppViewModel } from "./state/AppViewModel";
 import { BackgroundEffectsProvider } from "./tracks/BackgroundEffectsContext";
@@ -135,6 +136,7 @@ export const App: FC<Props> = ({ vm, widget }) => {
     widget === null ? nullHostBridge : createWidgetHostBridge(widget),
   );
   const [loaded, setLoaded] = useState(false);
+  const { videoEffectsPreview } = useUrlParams();
   useEffect(() => {
     Initializer.init()
       ?.then(async () => {
@@ -159,7 +161,13 @@ export const App: FC<Props> = ({ vm, widget }) => {
   const clientReady = widget === null || widgetClient !== undefined;
 
   const content =
-    loaded && clientReady ? (
+    loaded && videoEffectsPreview ? (
+      <MediaDevicesContext value={vm.mediaDevices}>
+        <BackgroundEffectsProvider effects={vm.backgroundEffects}>
+          <VideoEffectsPreview />
+        </BackgroundEffectsProvider>
+      </MediaDevicesContext>
+    ) : loaded && clientReady ? (
       <ClientProvider client={widgetClient} loadClient={loadStandaloneClient}>
         <MediaDevicesContext value={vm.mediaDevices}>
           <BackgroundEffectsProvider effects={vm.backgroundEffects}>

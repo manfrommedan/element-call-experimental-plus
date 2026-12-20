@@ -27,6 +27,10 @@ On mobile platforms (iOS, Android), web views do not reliably support selecting 
 - `controls.onCallFeedback: ((feedback: "connected" | "reconnecting" | "left" | "timeout" | "decline") => void) | undefined`:
   Optional local cues for phone-style calls. Hosts should play them on the
   existing call route without changing that route or publishing the sound.
+- `controls.onBackgroundEffectChanged: ((effect: string) => void) | undefined`:
+  Reports the selected background effect as `none`, `blur`, `image:<shipped-id>`
+  or `added:<local-id>`. Hosts can persist it for the next call without opening
+  or changing the current media route.
 
 ## Element Call button delegation
 

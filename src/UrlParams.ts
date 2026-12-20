@@ -15,6 +15,7 @@ import { useLocation } from "react-router-dom";
 import { Config } from "./config/Config";
 import { E2eeType } from "./e2ee/e2eeType";
 import { type EncryptionSystem } from "./e2ee/sharedKeyManagement";
+import { parseEffect } from "./tracks/backgroundEffectCatalog";
 import {
   BackgroundStyle,
   configurationForIntent,
@@ -286,6 +287,23 @@ export const componentProperties: UrlProperties = {
  * @param hash The URL hash
  * @returns The app parameters encoded in the URL
  */
+function backgroundEffectParam(
+  raw: string | null,
+): UrlConfiguration["backgroundEffect"] {
+  if (raw === null) return undefined;
+  const effect = parseEffect(raw);
+  switch (effect.kind) {
+    case "blur":
+      return "blur";
+    case "shipped":
+      return `image:${effect.id}`;
+    case "added":
+      return `added:${effect.id}`;
+    default:
+      return "none";
+  }
+}
+
 export const computeUrlParams = (search = "", hash = ""): UrlParams => {
   const parser = new ParamParser(search, hash);
 
@@ -366,6 +384,10 @@ export const computeUrlParams = (search = "", hash = ""): UrlParams => {
     echoCancellation: parser.getFlagParam("echoCancellation", true),
     phoneVoiceLayout: parser.getFlag("phoneVoiceLayout"),
     phoneVideoPipSwap: parser.getFlag("phoneVideoPipSwap"),
+    videoEffectsPreview: parser.getFlag("videoEffectsPreview"),
+    backgroundEffect: backgroundEffectParam(
+      parser.getParam("backgroundEffect"),
+    ),
   };
 
   // Log the final configuration for debugging purposes.

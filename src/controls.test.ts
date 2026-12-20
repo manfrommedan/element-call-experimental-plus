@@ -46,6 +46,23 @@ test("only forwards call feedback when the host supports it", async () => {
   expect(onCallFeedback).toHaveBeenCalledExactlyOnceWith("timeout");
 });
 
+test("synchronizes background effects with the host when supported", async () => {
+  const { notifyBackgroundEffectChanged } = await import("./controls");
+  expect(notifyBackgroundEffectChanged("blur")).toBe(false);
+
+  const onBackgroundEffectChanged = vi.fn();
+  window.controls.onBackgroundEffectChanged = onBackgroundEffectChanged;
+  expect(notifyBackgroundEffectChanged("image:arc")).toBe(true);
+  expect(onBackgroundEffectChanged).toHaveBeenCalledExactlyOnceWith(
+    "image:arc",
+  );
+
+  window.controls.onBackgroundEffectChanged = () => {
+    throw new Error("host unavailable");
+  };
+  expect(notifyBackgroundEffectChanged("none")).toBe(false);
+});
+
 test("a failing feedback bridge leaves the caller free to use its fallback", async () => {
   const { notifyCallFeedback } = await import("./controls");
   window.controls.onCallFeedback = () => {

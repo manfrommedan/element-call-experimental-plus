@@ -156,6 +156,28 @@ describe("UrlParams", () => {
     });
   });
 
+  describe("video effects preview", () => {
+    it("parses the preview flag and a validated initial effect", () => {
+      expect(
+        computeUrlParams(
+          "?videoEffectsPreview=true&backgroundEffect=image%3Aarc",
+        ),
+      ).toMatchObject({
+        videoEffectsPreview: true,
+        backgroundEffect: "image:arc",
+      });
+    });
+
+    it("preserves custom effects and rejects unknown ones", () => {
+      expect(
+        computeUrlParams("?backgroundEffect=added%3Aprivate").backgroundEffect,
+      ).toBe("added:private");
+      expect(
+        computeUrlParams("?backgroundEffect=unknown").backgroundEffect,
+      ).toBe("none");
+    });
+  });
+
   describe("userId", () => {
     it("is ignored in SPA mode", () => {
       expect(computeUrlParams("?userId=asd").userId).toBe(null);

@@ -22,8 +22,10 @@ import "./index.css";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
+import { notifyBackgroundEffectChanged } from "./controls";
 import { Initializer } from "./initializer";
 import { init as initRageshake } from "./settings/rageshake";
+import { backgroundEffect as backgroundEffectSetting } from "./settings/settings";
 import { AppViewModel } from "./state/AppViewModel";
 import { globalScope } from "./state/ObservableScope";
 import { getUrlParams } from "./UrlParams";
@@ -55,7 +57,11 @@ if (fatalError !== null) {
 
 Initializer.initBeforeReact()
   .then((widget) => {
-    const { controlledAudioDevices, callIntent } = getUrlParams();
+    const { controlledAudioDevices, callIntent, backgroundEffect } =
+      getUrlParams();
+    if (backgroundEffect !== undefined)
+      backgroundEffectSetting.setValue(backgroundEffect);
+    backgroundEffectSetting.value$.subscribe(notifyBackgroundEffectChanged);
     root.render(
       <StrictMode>
         <App

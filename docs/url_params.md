@@ -73,6 +73,13 @@ These parameters are relevant to both [widget](./embedded_standalone.md) and [st
 | `autoLeave`                                    | `true` or `false`                                                                                                                                                                | No, defaults to `false`                                                                           | No, defaults to `false`      | Whether the app should automatically leave the call when there is no one left in the call.                                                                                                                                                                                                                                                                                                          |
 | `waitForCallPickup`                            | `true` or `false`                                                                                                                                                                | No, defaults to `false`                                                                           | No, defaults to `false`      | When sending a notification, show UI that the app is awaiting an answer, play a dial tone, and (in widget mode) auto-close the widget once the notification expires.                                                                                                                                                                                                                                |
 
+### Video effects parameters
+
+| Name                  | Values                                                      | Required                 | Description                                                                              |
+| --------------------- | ----------------------------------------------------------- | ------------------------ | ---------------------------------------------------------------------------------------- |
+| `videoEffectsPreview` | `true` or `false`                                           | No, defaults to `false`  | Shows the off-call camera and background effects preview.                                |
+| `backgroundEffect`    | `none`, `blur`, `image:<shipped-id>`, or `added:<local-id>` | No, preserves the choice | Applies a built-in or previously uploaded background effect at startup and for the call. |
+
 ### Widget-only parameters
 
 These parameters are only supported in [widget](./embedded_standalone.md) mode.

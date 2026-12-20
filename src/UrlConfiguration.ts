@@ -163,6 +163,10 @@ export interface UrlConfiguration {
   phoneVoiceLayout: boolean;
   /** Allow swapping the two video tiles in the mobile one-to-one layout. */
   phoneVideoPipSwap?: boolean;
+  /** Show the off-call video effects preview instead of a call. */
+  videoEffectsPreview?: boolean;
+  /** Initial built-in background effect, serialized by backgroundEffectCatalog. */
+  backgroundEffect?: "none" | "blur" | `image:${string}` | `added:${string}`;
 }
 
 // If you need to add a new flag to this interface, prefer a name that describes
