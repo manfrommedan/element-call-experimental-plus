@@ -9,7 +9,6 @@ import { shallowEquals as arrayShallowEquals } from "../utils/array.ts";
 import { shallowEquals } from "../utils/object.ts";
 import { type Behavior } from "./Behavior.ts";
 import { type FloatingTile } from "./FloatingTile.ts";
-import { type LocalUserMediaViewModel } from "./media/LocalUserMediaViewModel.ts";
 import { type MediaViewModel } from "./media/MediaViewModel.ts";
 import { type RingingMediaViewModel } from "./media/RingingMediaViewModel.ts";
 import { type UserMediaViewModel } from "./media/UserMediaViewModel.ts";
@@ -57,7 +56,7 @@ export interface OneOnOneDesktopLayoutMedia {
   type: "one-on-one-desktop";
   edgeToEdge: false;
   spotlight: UserMediaViewModel;
-  pip: LocalUserMediaViewModel | RingingMediaViewModel;
+  pip: UserMediaViewModel | RingingMediaViewModel;
 }
 
 export interface PhoneVoiceLayoutMedia {

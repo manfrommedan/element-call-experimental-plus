@@ -34,6 +34,41 @@ global.IntersectionObserver = class MockIntersectionObserver {
   public disconnect(): void {}
 } as unknown as typeof IntersectionObserver;
 
+test.each([true, false])(
+  "shows the waiting message only when requested (%s)",
+  (showWaitingForMedia) => {
+    const member = mockRemoteMedia(
+      mockRtcMembership("@alice:example.org", "AAAA"),
+      { rawDisplayName: "Alice" },
+      null,
+    );
+    render(
+      <SpotlightTile
+        vm={
+          new SpotlightTileViewModel(
+            constant([member]),
+            constant(false),
+            constant("solid"),
+          )
+        }
+        targetWidth={300}
+        targetHeight={200}
+        expanded={false}
+        onToggleExpanded={null}
+        showIndicators
+        showNameTags
+        showRingingStatus={false}
+        showWaitingForMedia={showWaitingForMedia}
+        focusable
+      />,
+    );
+
+    const message = screen.queryByText("Waiting for media…");
+    if (showWaitingForMedia) expect(message).toBeInTheDocument();
+    else expect(message).not.toBeInTheDocument();
+  },
+);
+
 test("SpotlightTile is accessible", async () => {
   const vm1 = mockRemoteMedia(
     mockRtcMembership("@alice:example.org", "AAAA"),

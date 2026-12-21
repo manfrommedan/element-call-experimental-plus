@@ -270,6 +270,7 @@ UserMediaTile.displayName = "UserMediaTile";
 interface GridUserMediaTileProps extends TileProps {
   vm: UserMediaViewModel;
   showSpeakingIndicators: boolean;
+  showWaitingForMedia: boolean;
   onOpenProfile: (() => void) | null;
 }
 
@@ -278,6 +279,7 @@ const GridUserMediaTile: FC<GridUserMediaTileProps> = ({
   vm,
   onOpenProfile,
   focusable,
+  showWaitingForMedia,
   ...props
 }) => {
   const { t } = useTranslation();
@@ -314,7 +316,7 @@ const GridUserMediaTile: FC<GridUserMediaTileProps> = ({
     <UserMediaTile
       ref={ref}
       vm={vm}
-      waitingForMedia={waitingForMedia}
+      waitingForMedia={showWaitingForMedia && waitingForMedia}
       playbackMuted={playbackMuted}
       mirror={mirror}
       primaryButton={
@@ -391,6 +393,7 @@ interface GridTileProps {
   showSpeakingIndicators: boolean;
   showNameTags: boolean;
   showRingingStatus: boolean;
+  showWaitingForMedia?: boolean;
   showOutline: boolean;
   focusable: boolean;
 }
@@ -400,6 +403,7 @@ export const GridTile: FC<GridTileProps> = ({
   vm,
   showSpeakingIndicators,
   showRingingStatus,
+  showWaitingForMedia = true,
   showOutline,
   onOpenProfile,
   className,
@@ -451,6 +455,7 @@ export const GridTile: FC<GridTileProps> = ({
           ref={ref}
           vm={media}
           showSpeakingIndicators={showSpeakingIndicators}
+          showWaitingForMedia={showWaitingForMedia}
           onOpenProfile={onOpenProfile}
           focusable={focusable}
           displayName={displayName}

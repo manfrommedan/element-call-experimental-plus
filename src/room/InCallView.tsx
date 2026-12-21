@@ -688,6 +688,7 @@ export const InCallView: FC<InCallViewProps> = ({
             showSpeakingIndicators={showSpeakingIndicators}
             showNameTags={showNameTags}
             showRingingStatus={showRingingStatus}
+            showWaitingForMedia={!phoneVoiceMode}
             showOutline={showOutline}
             focusable={!contentObscured}
           />
@@ -702,13 +703,14 @@ export const InCallView: FC<InCallViewProps> = ({
             showIndicators={showSpotlightIndicators}
             showNameTags={showNameTags}
             showRingingStatus={showRingingStatus}
+            showWaitingForMedia={!phoneVoiceMode}
             focusable={!contentObscured}
             className={classNames(className, styles.tile)}
             style={style}
           />
         );
       },
-    // phoneVoiceMode because the ringing status is the dialler's to show or withhold, and the
+    // phoneVoiceMode because the call status is the dialler's to show or withhold, and the
     // tile has to be rebuilt when that changes rather than keeping the answer it was born with.
     [vm, openProfile, contentObscured, phoneVoiceMode],
   );
@@ -742,6 +744,7 @@ export const InCallView: FC<InCallViewProps> = ({
           showRingingStatus={
             vm.ringingStatusLocation === "tile" && !phoneVoiceMode
           }
+          showWaitingForMedia={!phoneVoiceMode}
           focusable={!contentObscured}
           aria-hidden={contentObscured}
         />

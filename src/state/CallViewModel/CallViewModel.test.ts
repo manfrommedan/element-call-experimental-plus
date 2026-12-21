@@ -584,6 +584,11 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
           const pip = initial.pip!;
           if (!phoneVideoPipSwap) {
             expect(pip.vm.swapSpotlight$.value).toBeUndefined();
+            viewSize$.next({ width: 800, height: 720 });
+            const wide = vm.layout$.value;
+            if (wide.type !== "one-on-one-desktop")
+              throw new Error(`Unexpected layout ${wide.type}`);
+            expect(wide.pip.vm.swapSpotlight$.value).toBeUndefined();
             return;
           }
           pip.onDrag({ x: 0, y: 0, xRatio: 0, yRatio: 0, endOfGesture: true });
@@ -615,6 +620,22 @@ describe.each(modes)("CallViewModel (%s mode)", (mode) => {
             inline: "start",
             block: "start",
           });
+
+          viewSize$.next({ width: 800, height: 720 });
+          const wide = vm.layout$.value;
+          if (wide.type !== "one-on-one-desktop")
+            throw new Error(`Unexpected layout ${wide.type}`);
+          expect(wide.spotlight.media$.value.id).toBe(`${localId}:0`);
+          expect(wide.pip.vm.media$.value.id).toBe(`${aliceId}:0`);
+          wide.pip.vm.swapSpotlight$.value!();
+          const swappedWide = vm.layout$.value;
+          if (swappedWide.type !== "one-on-one-desktop")
+            throw new Error(`Unexpected layout ${swappedWide.type}`);
+          expect(swappedWide.spotlight.media$.value.id).toBe(`${aliceId}:0`);
+          expect(swappedWide.pip.vm.media$.value.id).toBe(`${localId}:0`);
+          swappedWide.pip.vm.swapSpotlight$.value!();
+
+          viewSize$.next({ width: 700, height: 380 });
           currentPair().pip?.vm.swapSpotlight$.value?.();
           expect(
             currentPair().spotlight.media$.value.map((media) => media.id),

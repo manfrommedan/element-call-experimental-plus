@@ -331,8 +331,6 @@
     "audio_output_unnamed": "Audio device {{number}}",
     "declined": "Call declined",
     "no_answer": "No answer",
-    "phase_connecting": "Connecting audio…",
-    "phase_ringing": "Ringing…",
     "regular_call": "Regular call",
     "speakerphone": "Speakerphone"
   }

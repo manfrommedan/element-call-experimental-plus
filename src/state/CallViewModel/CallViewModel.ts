@@ -1571,27 +1571,31 @@ export function createCallViewModel$(
               );
               break;
             case "one-on-one-desktop":
-              [layout, newTiles] = oneOnOneDesktopLayout(
-                media,
-                landscapePipTile,
-                prevTiles,
-              );
-              pip = layout.pip.vm;
-              break;
             case "one-on-one-mobile": {
               const local = media.pip;
               const remote = media.spotlight;
               const canSwap =
                 options.phoneVideoPipSwap &&
-                local?.local &&
+                local?.type === "user" &&
+                local.local &&
                 remote.type === "user" &&
                 !remote.local;
               const swapped = canSwap && spotlightSelfFor === remote;
-              [layout, newTiles] = oneOnOneMobileLayout(
-                swapped ? { ...media, spotlight: local, pip: remote } : media,
-                portraitPipTile,
-                prevTiles,
-              );
+              const displayedMedia = swapped
+                ? { ...media, spotlight: local, pip: remote }
+                : media;
+              [layout, newTiles] =
+                displayedMedia.type === "one-on-one-desktop"
+                  ? oneOnOneDesktopLayout(
+                      displayedMedia,
+                      landscapePipTile,
+                      prevTiles,
+                    )
+                  : oneOnOneMobileLayout(
+                      displayedMedia,
+                      portraitPipTile,
+                      prevTiles,
+                    );
               pip = layout.pip?.vm;
               if (canSwap) {
                 swapSpotlight = () => {

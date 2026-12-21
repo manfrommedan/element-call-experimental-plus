@@ -98,26 +98,34 @@ SpotlightLocalUserMediaItem.displayName = "SpotlightLocalUserMediaItem";
 
 interface SpotlightRemoteUserMediaItemProps extends SpotlightUserMediaItemBaseProps {
   vm: RemoteUserMediaViewModel;
+  showWaitingForMedia: boolean;
 }
 
 const SpotlightRemoteUserMediaItem: FC<SpotlightRemoteUserMediaItemProps> = ({
   vm,
+  showWaitingForMedia,
   ...props
 }) => {
   const waitingForMedia = useBehavior(vm.waitingForMedia$);
   return (
-    <MediaView waitingForMedia={waitingForMedia} mirror={false} {...props} />
+    <MediaView
+      waitingForMedia={showWaitingForMedia && waitingForMedia}
+      mirror={false}
+      {...props}
+    />
   );
 };
 
 interface SpotlightUserMediaItemProps extends SpotlightMemberMediaItemBaseProps {
   vm: UserMediaViewModel;
+  showWaitingForMedia: boolean;
 }
 
 const SpotlightUserMediaItem: FC<SpotlightUserMediaItemProps> = ({
   vm,
   targetWidth,
   targetHeight,
+  showWaitingForMedia,
   ...props
 }) => {
   const videoEnabled = useBehavior(vm.videoEnabled$);
@@ -136,7 +144,11 @@ const SpotlightUserMediaItem: FC<SpotlightUserMediaItemProps> = ({
   return vm.local ? (
     <SpotlightLocalUserMediaItem vm={vm} {...baseProps} />
   ) : (
-    <SpotlightRemoteUserMediaItem vm={vm} {...baseProps} />
+    <SpotlightRemoteUserMediaItem
+      vm={vm}
+      showWaitingForMedia={showWaitingForMedia}
+      {...baseProps}
+    />
   );
 };
 
@@ -163,10 +175,12 @@ const SpotlightRemoteScreenShareItem: FC<
 
 interface SpotlightMemberMediaItemProps extends SpotlightItemBaseProps {
   vm: MemberMediaViewModel;
+  showWaitingForMedia: boolean;
 }
 
 const SpotlightMemberMediaItem: FC<SpotlightMemberMediaItemProps> = ({
   vm,
+  showWaitingForMedia,
   ...props
 }) => {
   const video = useBehavior(vm.video$);
@@ -182,7 +196,13 @@ const SpotlightMemberMediaItem: FC<SpotlightMemberMediaItemProps> = ({
   };
 
   if (vm.type === "user")
-    return <SpotlightUserMediaItem vm={vm} {...baseProps} />;
+    return (
+      <SpotlightUserMediaItem
+        vm={vm}
+        showWaitingForMedia={showWaitingForMedia}
+        {...baseProps}
+      />
+    );
   return vm.local ? (
     <SpotlightScreenShareItem videoEnabled {...baseProps} />
   ) : (
@@ -232,6 +252,7 @@ interface SpotlightItemProps {
   targetHeight: number;
   showNameTags: boolean;
   showRingingStatus: boolean;
+  showWaitingForMedia: boolean;
   background: "solid" | "transparent";
   focusable: boolean;
   intersectionObserver$: Observable<IntersectionObserver>;
@@ -250,6 +271,7 @@ const SpotlightItem: FC<SpotlightItemProps> = ({
   targetHeight,
   showNameTags,
   showRingingStatus,
+  showWaitingForMedia,
   background,
   focusable,
   intersectionObserver$,
@@ -300,7 +322,11 @@ const SpotlightItem: FC<SpotlightItemProps> = ({
       {...baseProps}
     />
   ) : (
-    <SpotlightMemberMediaItem vm={vm} {...baseProps} />
+    <SpotlightMemberMediaItem
+      vm={vm}
+      showWaitingForMedia={showWaitingForMedia}
+      {...baseProps}
+    />
   );
 };
 
@@ -382,6 +408,7 @@ interface Props {
   showIndicators: boolean;
   showNameTags: boolean;
   showRingingStatus: boolean;
+  showWaitingForMedia?: boolean;
   focusable: boolean;
   className?: string;
   style?: ComponentProps<typeof animated.div>["style"];
@@ -397,6 +424,7 @@ export const SpotlightTile: FC<Props> = ({
   showIndicators,
   showNameTags,
   showRingingStatus,
+  showWaitingForMedia = true,
   focusable = true,
   className,
   style,
@@ -513,6 +541,7 @@ export const SpotlightTile: FC<Props> = ({
             targetWidth={targetWidth}
             targetHeight={targetHeight}
             showRingingStatus={showRingingStatus}
+            showWaitingForMedia={showWaitingForMedia}
             showNameTags={showNameTags}
             background={background}
             focusable={focusable}

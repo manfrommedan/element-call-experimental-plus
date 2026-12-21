@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-Element-Commercial
 Please see LICENSE in the repository root for full details.
 */
 
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { TooltipProvider } from "@vector-im/compound-web";
 import { BehaviorSubject } from "rxjs";
@@ -29,6 +29,7 @@ vi.mock("../useAudioContext", () => ({
 
 function renderVoiceFooter(
   phase$ = new BehaviorSubject<VoiceCallPhase>("waiting"),
+  muteStates = mockMuteStates(),
 ) {
   const { vm, matrixRoom, client } = getBasicCallViewModelEnvironment([
     local,
@@ -47,6 +48,13 @@ function renderVoiceFooter(
     selectedOutput$.next({ id, virtualEarpiece: false }),
   );
   const mediaDevices = mockMediaDevices({
+    videoInput: {
+      available$: new BehaviorSubject(
+        new Map([["camera", { type: "number", number: 1 }]]),
+      ),
+      selected$: new BehaviorSubject(undefined),
+      select: vi.fn(),
+    },
     audioOutput: {
       available$: new BehaviorSubject(outputs),
       selected$: selectedOutput$,
@@ -59,7 +67,7 @@ function renderVoiceFooter(
         <ReactionsSenderProvider vm={vm} room={matrixRoom} client={client}>
           <VoiceFooter
             vm={vm}
-            muteStates={mockMuteStates()}
+            muteStates={muteStates}
             reactionIdentifier="@local:example.org:DEVICE"
           />
         </ReactionsSenderProvider>
@@ -98,6 +106,47 @@ it("does not present a named USB output as headphones", async () => {
   await user.click(screen.getByRole("option", { name: "USB Speakers" }));
 
   expect(screen.getByRole("button", { name: "Default" })).toBeInTheDocument();
+});
+
+it("keeps the calling status until the call connects", () => {
+  const { phase$ } = renderVoiceFooter();
+
+  expect(screen.getByRole("status")).toHaveTextContent("Calling…");
+  act(() => phase$.next("connecting"));
+  expect(screen.getByRole("status")).toHaveTextContent("Calling…");
+  act(() => phase$.next("connected"));
+  expect(screen.getByRole("timer")).toBeInTheDocument();
+});
+
+it("keeps a slow camera enable request alive without retrying or cancelling it", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const muteStates = mockMuteStates();
+  const syncing$ = new BehaviorSubject(false);
+  const enabled$ = new BehaviorSubject(false);
+  const setEnabled = vi.fn(() => syncing$.next(true));
+  const toggle = vi.fn(() => setEnabled());
+  Object.defineProperties(muteStates.video, {
+    enabled$: { value: enabled$ },
+    syncing$: { value: syncing$ },
+    setEnabled$: { value: new BehaviorSubject(setEnabled) },
+    toggle$: { value: new BehaviorSubject(toggle) },
+  });
+  renderVoiceFooter(undefined, muteStates);
+
+  fireEvent.click(screen.getByRole("switch", { name: "Start video" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(6_000);
+  });
+  expect(setEnabled).toHaveBeenCalledExactlyOnceWith(true);
+  expect(toggle).not.toHaveBeenCalled();
+  act(() => {
+    enabled$.next(true);
+    syncing$.next(false);
+  });
+  expect(screen.getByRole("switch", { name: "Stop video" })).toBeChecked();
 });
 
 it("sends connected and reconnecting feedback once per transition", async () => {

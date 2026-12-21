@@ -90,6 +90,26 @@ widgetTest(
     ).toBeVisible();
     await expect(brooks.page.locator(".mx_BasicMessageComposer")).toBeVisible();
 
+    // The callee must play the caller's audio on the first join, before either camera starts.
+    const callerAudio = whistlerFrame.getByTestId("audio");
+    await expect
+      .poll(async () =>
+        callerAudio.evaluate(
+          (element: HTMLAudioElement) =>
+            !element.paused && !element.muted && element.currentTime > 0,
+        ),
+      )
+      .toBe(true);
+
+    // Enabling video mid-call must deliver frames to the callee, not just show a self-preview.
+    await brooksFrame.getByRole("switch", { name: "Start video" }).click();
+    const callerVideo = whistlerFrame.locator('video[data-source="camera"]');
+    await expect
+      .poll(async () =>
+        callerVideo.evaluate((element: HTMLVideoElement) => element.videoWidth),
+      )
+      .toBeGreaterThan(0);
+
     // ASSERT hanging up on one side ends the call for both
     await brooksFrame.getByRole("button", { name: "End call" }).click();
 

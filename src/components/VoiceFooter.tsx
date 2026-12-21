@@ -32,16 +32,12 @@ import { Modal } from "../Modal";
 import { LayoutSwitch } from "../room/LayoutSwitch";
 import { type CallViewModel } from "../state/CallViewModel/CallViewModel";
 import { type AudioOutputDeviceLabel } from "../state/MediaDevices";
+import { muteAllAudio$ } from "../state/MuteAllAudioModel";
 import { type MuteStates } from "../state/MuteStates";
 import { useUrlParams } from "../UrlParams";
 import { useBehavior } from "../useBehavior";
 import { useVoiceCallFeedback } from "./useVoiceCallFeedback";
 import styles from "./VoiceFooter.module.css";
-
-// Cap so a denied CAMERA permission doesn't leave the spinner stuck.
-const VIDEO_TOGGLE_PENDING_TIMEOUT_MS = 5_000;
-// Retry past the Android permission dialog race on the first toggle.
-const VIDEO_TOGGLE_RETRY_INTERVAL_MS = 300;
 
 const HAPTIC_TAP_MS = 15;
 const HAPTIC_CONNECT_MS = 25;
@@ -80,7 +76,8 @@ export const VoiceFooter: FC<Props> = ({
   const toggleAudio = useBehavior(muteStates.audio.toggle$);
   const videoEnabled = useBehavior(muteStates.video.enabled$);
   const setVideoEnabled = useBehavior(muteStates.video.setEnabled$);
-  const toggleVideo = useBehavior(muteStates.video.toggle$);
+  const videoSyncing = useBehavior(muteStates.video.syncing$);
+  const lowBandwidth = useBehavior(vm.lowBandwidth$);
   const participantCount = useBehavior(vm.participantCount$);
   const layoutSwitchVm = useBehavior(vm.layoutSwitchVm$);
   const reactionData = useMemo(
@@ -95,9 +92,7 @@ export const VoiceFooter: FC<Props> = ({
   const status =
     phase === "reconnecting"
       ? t("common.reconnecting")
-      : phase === "waiting" && ringing
-        ? t("voice_layout.phase_ringing")
-        : t("voice_layout.phase_connecting");
+      : t("video_tile.calling");
 
   const { controlledAudioDevices } = useUrlParams();
   const mediaDevices = useMediaDevices();
@@ -113,31 +108,28 @@ export const VoiceFooter: FC<Props> = ({
   useConnectHaptic(connected);
   useNotifyHostOnRemoteJoined(participantCount > 1);
 
-  // Optimistic-pending until videoEnabled catches up or the timeout fires.
-  const [videoPending, setVideoPending] = useState(false);
+  const [waitingForSpeaker, setWaitingForSpeaker] = useState(false);
   useEffect(() => {
-    if (videoPending && videoEnabled) setVideoPending(false);
-  }, [videoEnabled, videoPending]);
-  useEffect(() => {
-    if (!videoPending) return undefined;
-    // Fire immediately once earpiece mode clears and toggleVideo becomes ready,
-    // then retry past the Android permission dialog race if needed.
-    if (!videoEnabled && toggleVideo) toggleVideo();
-    const retryId = setInterval(() => {
-      if (!videoEnabled && toggleVideo) toggleVideo();
-    }, VIDEO_TOGGLE_RETRY_INTERVAL_MS);
-    const giveUpId = setTimeout(() => {
-      setVideoPending(false);
-      setVideoEnabled?.(false);
-    }, VIDEO_TOGGLE_PENDING_TIMEOUT_MS);
-    return (): void => {
-      clearInterval(retryId);
-      clearTimeout(giveUpId);
-    };
-  }, [videoPending, videoEnabled, toggleVideo, setVideoEnabled]);
-  const videoActive = videoEnabled || videoPending;
+    if (!waitingForSpeaker) return;
+    if (lowBandwidth || availableCameras.size === 0)
+      setWaitingForSpeaker(false);
+    else if (!earpieceMode && setVideoEnabled) {
+      setWaitingForSpeaker(false);
+      setVideoEnabled(true);
+    }
+  }, [
+    waitingForSpeaker,
+    lowBandwidth,
+    availableCameras.size,
+    earpieceMode,
+    setVideoEnabled,
+  ]);
+  const videoActive = videoEnabled || videoSyncing || waitingForSpeaker;
   const canSwitchToVideoFromEarpiece =
-    earpieceMode && audioOutputSwitcher !== null && availableCameras.size > 0;
+    !lowBandwidth &&
+    earpieceMode &&
+    audioOutputSwitcher !== null &&
+    availableCameras.size > 0;
 
   const outputs = useMemo(
     () =>
@@ -174,23 +166,14 @@ export const VoiceFooter: FC<Props> = ({
   }, [toggleAudio]);
 
   const onVideoClick = useCallback((): void => {
-    if (videoEnabled) {
-      if (!toggleVideo) return;
+    if (waitingForSpeaker) {
       haptic("tap");
-      toggleVideo();
+      setWaitingForSpeaker(false);
       return;
     }
-    if (videoPending) {
+    if (setVideoEnabled) {
       haptic("tap");
-      setVideoPending(false);
-      setVideoEnabled?.(false);
-      return;
-    }
-    if (toggleVideo) {
-      haptic("tap");
-      // The videoPending effect fires toggleVideo() once immediately and retries
-      // past any Android permission dialog race, avoiding a duplicate toggle.
-      setVideoPending(true);
+      setVideoEnabled(!videoActive);
       return;
     }
     // MuteStates holds the camera off while audio is on the earpiece, and in
@@ -199,13 +182,12 @@ export const VoiceFooter: FC<Props> = ({
     // the pending effect enable video as soon as earpiece mode clears.
     if (canSwitchToVideoFromEarpiece && audioOutputSwitcher) {
       haptic("tap");
-      setVideoPending(true);
+      setWaitingForSpeaker(true);
       audioOutputSwitcher.switch();
     }
   }, [
-    toggleVideo,
-    videoEnabled,
-    videoPending,
+    videoActive,
+    waitingForSpeaker,
     setVideoEnabled,
     canSwitchToVideoFromEarpiece,
     audioOutputSwitcher,
@@ -281,7 +263,11 @@ export const VoiceFooter: FC<Props> = ({
             size="lg"
             enabled={videoActive}
             onClick={onVideoClick}
-            disabled={toggleVideo === null && !canSwitchToVideoFromEarpiece}
+            disabled={
+              setVideoEnabled === null &&
+              !waitingForSpeaker &&
+              !canSwitchToVideoFromEarpiece
+            }
           />
           <EndCallButton size="lg" onClick={onHangupClick} />
         </div>
@@ -512,9 +498,11 @@ function useConnectHaptic(connected: boolean): void {
  * loudspeaker via the media stream.
  */
 export function useOutgoingRingback(
-  active: boolean,
+  ringing: boolean,
   waitForHostBridge = false,
 ): void {
+  const muted = useBehavior(muteAllAudio$);
+  const active = ringing && !muted;
   const registeredHandler = useBehavior(onRingingChangedHandler$);
   const onRingingChanged =
     registeredHandler ?? window.controls.onRingingChanged;

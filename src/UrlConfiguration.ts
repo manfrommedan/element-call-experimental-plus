@@ -161,7 +161,7 @@ export interface UrlConfiguration {
 
   /** Phone-style classic call layout. Host opts in via `?phoneVoiceLayout=true`. */
   phoneVoiceLayout: boolean;
-  /** Allow swapping the two video tiles in the mobile one-to-one layout. */
+  /** Allow swapping the main and floating tiles in a one-to-one layout. */
   phoneVideoPipSwap?: boolean;
   /** Show the off-call video effects preview instead of a call. */
   videoEffectsPreview?: boolean;

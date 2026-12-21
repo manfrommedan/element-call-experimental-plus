@@ -10,7 +10,7 @@ import { type FC } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 // Importing the module installs window.controls, which is what the hook talks to.
-import "../controls";
+import { setAudioEnabled$ } from "../controls";
 import { useOutgoingRingback } from "./VoiceFooter";
 
 const Ringing: FC<{ active: boolean; waitForHostBridge?: boolean }> = ({
@@ -36,6 +36,7 @@ describe("outgoing ringback", () => {
 
   afterEach(() => {
     window.controls.onRingingChanged = undefined;
+    act(() => setAudioEnabled$.next(true));
     vi.useRealTimers();
   });
 
@@ -58,6 +59,17 @@ describe("outgoing ringback", () => {
   test("is played here when the host cannot", () => {
     render(<Ringing active={true} />);
     expect(window.AudioContext).toHaveBeenCalled();
+  });
+
+  test("stops the host ringback when all call audio is muted", () => {
+    const onRingingChanged = vi.fn();
+    window.controls.onRingingChanged = onRingingChanged;
+    render(<Ringing active />);
+    expect(onRingingChanged).toHaveBeenLastCalledWith(true);
+
+    act(() => setAudioEnabled$.next(false));
+    expect(onRingingChanged).toHaveBeenLastCalledWith(false);
+    expect(window.AudioContext).not.toHaveBeenCalled();
   });
 
   test("waits for a late host bridge in controlled-audio mode instead of leaking the first pulse to Web Audio", () => {
