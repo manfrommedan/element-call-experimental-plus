@@ -13,7 +13,7 @@ import {
   type VideoProcessor,
 } from "@element-hq/matrixrtc-sdk";
 import { type Logger } from "matrix-js-sdk/lib/logger";
-import { combineLatest } from "rxjs";
+import { combineLatest, distinctUntilChanged, map } from "rxjs";
 
 import { type MediaDevice } from "./MediaDevices";
 import { type Handler } from "./MuteStates";
@@ -84,11 +84,15 @@ export function followDevice(
   source: "microphone" | "camera",
   logger: Logger,
 ): void {
-  combineLatest([track$, device.selected$])
+  const selectedId$ = device.selected$.pipe(
+    map((selected) => selected?.id),
+    distinctUntilChanged(),
+  );
+  combineLatest([track$, selectedId$])
     .pipe(scope.bind())
-    .subscribe(([track, selected]) => {
-      if (track === undefined || selected === undefined) return;
-      track.setDevice(selected.id).catch((e) => {
+    .subscribe(([track, deviceId]) => {
+      if (track === undefined || deviceId === undefined) return;
+      track.setDevice(deviceId).catch((e) => {
         logger.error(`Failed to switch the ${source} device`, e);
       });
     });

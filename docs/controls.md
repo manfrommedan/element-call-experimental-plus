@@ -17,6 +17,7 @@ On mobile platforms (iOS, Android), web views do not reliably support selecting 
 
 - `controls.setAvailableAudioDevices(devices: { id: string, name: string, forEarpiece?: boolean, isEarpiece?: boolean isSpeaker?: boolean, isExternalHeadset?: boolean }[]): void` Sets the list of available audio outputs. `forEarpiece` is used on iOS only.
   It flags the device that should be used if the user selects earpiece mode. This should be the main stereo loudspeaker of the device.
+- `controls.setAudioDeviceSnapshot(devices, activeDeviceId: string | null, rejectedDeviceId?: string | null): void` Reports the Android device list and the active route (`null` if unknown). The picker can send explicit user choices, but Element Call won't request a default route in response to a snapshot. A rejected choice is not retried automatically at the playback handover.
 - `controls.onAudioDeviceSelect: ((id: string) => void) | undefined` Callback called whenever the user or application selects a new audio output.
 - `controls.setAudioDevice(id: string): void` Sets the selected audio device in Element Call's menu. This should be used if the OS decides to automatically switch to Bluetooth, for example.
 - `controls.setAudioEnabled(enabled: boolean)` Enables/disables all audio output from the application. Output is enabled by default.
@@ -24,6 +25,7 @@ On mobile platforms (iOS, Android), web views do not reliably support selecting 
   This signals audio setup, not that a remote participant is already audible.
   In particular android is using it to setup the output channel so that the call volume can
   be controlled by the hardware volume rocker.
+- `controls.onRemoteAudioPlaybackStarted: (() => void) | undefined` Fires once when a remote audio element starts playing, including if the host registers after playback started. Local call tones and track attachment do not trigger it. It does not confirm the physical output route or that the audio is audible.
 - `controls.onCallFeedback: ((feedback: "connected" | "reconnecting" | "left" | "timeout" | "decline") => void) | undefined`:
   Optional local cues for phone-style calls. Hosts should play them on the
   existing call route without changing that route or publishing the sound.

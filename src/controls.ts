@@ -6,7 +6,7 @@ Please see LICENSE in the repository root for full details.
 */
 
 import { logger } from "matrix-js-sdk/lib/logger";
-import { BehaviorSubject, Subject } from "rxjs";
+import { BehaviorSubject, ReplaySubject, Subject } from "rxjs";
 
 export type CallFeedback =
   | "connected"
@@ -46,9 +46,16 @@ export interface Controls {
   onPipMediaOrientationUpdate?: (orientation: "landscape" | "portrait") => void;
 
   setAvailableAudioDevices(devices: OutputDevice[]): void;
+  /** Shows the native routes without applying Element Call's automatic route selection. */
+  setAudioDeviceSnapshot(
+    devices: OutputDevice[],
+    activeDeviceId: string | null,
+    rejectedDeviceId?: string | null,
+  ): void;
   setAudioDevice(id: string): void;
   onAudioDeviceSelect?: (id: string) => void;
   onAudioPlaybackStarted?: () => void;
+  onRemoteAudioPlaybackStarted?: () => void;
   onCallFeedback?: (feedback: CallFeedback) => void;
   onBackgroundEffectChanged?: (effect: string) => void;
   /**
@@ -120,6 +127,17 @@ export const setPipEnabled$ = new Subject<boolean>();
  */
 export const availableOutputDevices$ = new Subject<OutputDevice[]>();
 
+export type AndroidAudioDevices =
+  | OutputDevice[]
+  | {
+      devices: OutputDevice[];
+      activeDeviceId: string | null;
+      rejectedDeviceId?: string | null;
+    };
+
+// The Android host can report before the call's MediaDevices has subscribed.
+export const androidAudioDevices$ = new ReplaySubject<AndroidAudioDevices>(1);
+
 /**
  * Stores the current audio output device id.
  * This is set when the native code calls `setAudioDevice`
@@ -142,29 +160,47 @@ export const onRingingChangedHandler$ = new BehaviorSubject<
   ((ringing: boolean) => void) | undefined
 >(undefined);
 
-let playbackStarted = false;
-let playbackStartedEmitted = false;
-let playbackStartedHandler: (() => void) | undefined;
-
-function notifyPlaybackStarted(): void {
-  if (playbackStarted && !playbackStartedEmitted && playbackStartedHandler) {
-    playbackStartedEmitted = true;
-    playbackStartedHandler();
+function createPlaybackSignal() {
+  let started = false;
+  let delivered = false;
+  let handler: (() => void) | undefined;
+  function notify(): void {
+    if (!started || delivered || handler === undefined) return;
+    delivered = true;
+    handler();
   }
+  return {
+    get handler(): (() => void) | undefined {
+      return handler;
+    },
+    set handler(callback: (() => void) | undefined) {
+      handler = callback;
+      notify();
+    },
+    markStarted(): void {
+      started = true;
+      notify();
+    },
+  };
 }
 
-export const setPlaybackStarted = (): void => {
-  playbackStarted = true;
-  notifyPlaybackStarted();
-};
+const playback = createPlaybackSignal();
+const remotePlayback = createPlaybackSignal();
+export const setPlaybackStarted = playback.markStarted;
+export const setRemoteAudioPlaybackStarted = remotePlayback.markStarted;
 
 window.controls = {
   get onAudioPlaybackStarted(): (() => void) | undefined {
-    return playbackStartedHandler;
+    return playback.handler;
   },
   set onAudioPlaybackStarted(handler: (() => void) | undefined) {
-    playbackStartedHandler = handler;
-    notifyPlaybackStarted();
+    playback.handler = handler;
+  },
+  get onRemoteAudioPlaybackStarted(): (() => void) | undefined {
+    return remotePlayback.handler;
+  },
+  set onRemoteAudioPlaybackStarted(handler: (() => void) | undefined) {
+    remotePlayback.handler = handler;
   },
   canEnterPip(): boolean {
     return setPipEnabled$.observed;
@@ -200,6 +236,10 @@ window.controls = {
       devices,
     );
     availableOutputDevices$.next(devices);
+    androidAudioDevices$.next(devices);
+  },
+  setAudioDeviceSnapshot(devices, activeDeviceId, rejectedDeviceId): void {
+    androidAudioDevices$.next({ devices, activeDeviceId, rejectedDeviceId });
   },
   setAudioDevice(id: string): void {
     logger.info(

@@ -11,7 +11,25 @@ import { BehaviorSubject } from "rxjs";
 import { expect, it, vi } from "vitest";
 
 import { flushPromises, mockVideoTrack, testScope } from "../utils/test";
-import { followProcessor } from "./localMediaControls";
+import { followDevice, followProcessor } from "./localMediaControls";
+
+it("does not reopen the camera when enumeration reports the same selection", () => {
+  const setDevice = vi.fn(async () => {});
+  const camera = mockVideoTrack({ setDevice });
+  const selected$ = new BehaviorSubject({ id: "front" });
+  followDevice(
+    testScope(),
+    new BehaviorSubject(camera),
+    { selected$, available$: new BehaviorSubject(new Map()), select: vi.fn() },
+    "camera",
+    logger,
+  );
+
+  selected$.next({ id: "front" });
+  selected$.next({ id: "back" });
+  selected$.next({ id: "back" });
+  expect(setDevice.mock.calls).toEqual([["front"], ["back"]]);
+});
 
 it("applies the latest processor after rapid camera changes", async () => {
   const pending: {

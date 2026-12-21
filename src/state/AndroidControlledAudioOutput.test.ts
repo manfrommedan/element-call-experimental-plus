@@ -13,7 +13,13 @@ import {
 import { firstValueFrom, of, Subject, take, toArray } from "rxjs";
 import { it, vi, expect, beforeEach, afterEach, describe } from "vitest";
 
-import { outputDevice$, type Controls, type OutputDevice } from "../controls";
+import {
+  androidAudioDevices$,
+  outputDevice$,
+  type AndroidAudioDevices,
+  type Controls,
+  type OutputDevice,
+} from "../controls";
 import { withTestScheduler } from "../utils/test";
 import { AndroidControlledAudioOutput } from "./AndroidControlledAudioOutput.ts";
 import { ObservableScope } from "./ObservableScope";
@@ -115,6 +121,90 @@ beforeEach(() => {
 afterEach(() => {
   testScope.end();
 });
+
+it("offers the host's outputs before media starts without choosing a route for it", () => {
+  window.controls.setAudioDeviceSnapshot(
+    BT_HEADSET_BASE_DEVICE_LIST,
+    EARPIECE_DEVICE.id,
+  );
+  const output = new AndroidControlledAudioOutput(
+    androidAudioDevices$,
+    testScope,
+    RTC_CALL_INTENT_AUDIO,
+    mockControls,
+  );
+
+  expect([...output.available$.value.keys()]).toEqual(
+    BT_HEADSET_BASE_DEVICE_LIST.map(({ id }) => id),
+  );
+  expect(output.selected$.value?.id).toBe(EARPIECE_DEVICE.id);
+  expect(mockControls.onAudioDeviceSelect).not.toHaveBeenCalled();
+
+  output.select("disconnected");
+  expect(mockControls.onAudioDeviceSelect).not.toHaveBeenCalled();
+  output.select(SPEAKER_DEVICE.id);
+  expect(mockControls.onAudioDeviceSelect).toHaveBeenCalledExactlyOnceWith(
+    SPEAKER_DEVICE.id,
+  );
+
+  window.controls.setAudioDeviceSnapshot(BASE_DEVICE_LIST, SPEAKER_DEVICE.id);
+  window.controls.setAvailableAudioDevices(BASE_DEVICE_LIST);
+  expect(output.selected$.value?.id).toBe(SPEAKER_DEVICE.id);
+  expect(mockControls.onAudioDeviceSelect).toHaveBeenCalledTimes(1);
+});
+
+it("applies the call default only when startup routing is handed over", () => {
+  const updates$ = new Subject<AndroidAudioDevices>();
+  const output = new AndroidControlledAudioOutput(
+    updates$,
+    testScope,
+    RTC_CALL_INTENT_AUDIO,
+    mockControls,
+  );
+  updates$.next({
+    devices: BASE_DEVICE_LIST,
+    activeDeviceId: SPEAKER_DEVICE.id,
+  });
+  expect(output.selected$.value?.id).toBe(SPEAKER_DEVICE.id);
+  expect(mockControls.onAudioDeviceSelect).not.toHaveBeenCalled();
+
+  updates$.next(BASE_DEVICE_LIST);
+  expect(output.selected$.value?.id).toBe(EARPIECE_DEVICE.id);
+  expect(mockControls.onAudioDeviceSelect).toHaveBeenCalledExactlyOnceWith(
+    EARPIECE_DEVICE.id,
+  );
+});
+
+it.each([SPEAKER_DEVICE.id, null])(
+  "does not retry a rejected headset at handover (active device: %s)",
+  (activeDeviceId) => {
+    const updates$ = new Subject<AndroidAudioDevices>();
+    const output = new AndroidControlledAudioOutput(
+      updates$,
+      testScope,
+      RTC_CALL_INTENT_VIDEO,
+      mockControls,
+    );
+    updates$.next({
+      devices: BT_HEADSET_BASE_DEVICE_LIST,
+      activeDeviceId: SPEAKER_DEVICE.id,
+    });
+    output.select(BT_HEADSET_DEVICE.id);
+    updates$.next({
+      devices: BT_HEADSET_BASE_DEVICE_LIST,
+      activeDeviceId,
+      rejectedDeviceId: BT_HEADSET_DEVICE.id,
+    });
+    updates$.next(BT_HEADSET_BASE_DEVICE_LIST);
+
+    expect(output.selected$.value?.id).toBe(SPEAKER_DEVICE.id);
+    expect(
+      vi
+        .mocked(mockControls.onAudioDeviceSelect!)
+        .mock.calls.filter(([id]) => id === BT_HEADSET_DEVICE.id),
+    ).toEqual([[BT_HEADSET_DEVICE.id]]);
+  },
+);
 
 describe("Default selection", () => {
   it("Default to speaker for video calls", async () => {

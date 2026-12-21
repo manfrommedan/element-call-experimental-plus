@@ -170,7 +170,14 @@ const TrackAudio: FC<{
       track.detach(element);
     };
   }, [track, element]);
-  // A live microphone has no captions to offer
-  // eslint-disable-next-line jsx-a11y/media-has-caption
-  return <audio ref={setElement} muted={muted} data-testid="audio" />;
+  return (
+    // A live microphone has no captions to offer
+    // eslint-disable-next-line jsx-a11y/media-has-caption
+    <audio
+      ref={setElement}
+      muted={muted}
+      onPlaying={controls.setRemoteAudioPlaybackStarted}
+      data-testid="audio"
+    />
+  );
 };

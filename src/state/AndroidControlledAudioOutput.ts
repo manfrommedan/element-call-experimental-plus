@@ -22,6 +22,7 @@ import {
 } from "rxjs";
 
 import {
+  type AndroidAudioDevices,
   type Controls,
   type OutputDevice,
   outputDevice$ as controlledRouteChange$,
@@ -47,6 +48,9 @@ type ControllerState = {
    * The effective selected device, always valid against available devices.
    */
   selectedDeviceId: string | undefined;
+  /** While the host owns startup routing, only explicit choices may go back. */
+  automaticSelection: boolean;
+  rejectedStartupDeviceId: string | undefined;
   /**
    * Incremented only when a selection change originates locally (user pick or
    * device list update) and must be forwarded to the host. Host-reported
@@ -62,7 +66,7 @@ type ControllerState = {
  */
 type ControllerAction =
   | { type: "selectDevice"; deviceId: string | undefined }
-  | { type: "deviceUpdated"; devices: OutputDevice[] }
+  | { type: "deviceUpdated"; update: AndroidAudioDevices }
   | { type: "routeChanged"; deviceId: string };
 /**
  * The implementation of the audio output media device for Android when using the controlled audio output mode.
@@ -125,7 +129,7 @@ export class AndroidControlledAudioOutput implements MediaDevice<
    * @param controls - The controls provided by the hosting application to control the audio routing and notify of user actions.
    */
   public constructor(
-    private readonly controlledDevices$: Observable<OutputDevice[]>,
+    private readonly controlledDevices$: Observable<AndroidAudioDevices>,
     private readonly scope: ObservableScope,
     private initialIntent: RTCCallIntent | undefined = undefined,
     controls: Controls,
@@ -180,6 +184,8 @@ export class AndroidControlledAudioOutput implements MediaDevice<
       devices: [],
       preferredDeviceId: undefined,
       selectedDeviceId: undefined,
+      automaticSelection: true,
+      rejectedStartupDeviceId: undefined,
       hostNotificationSeq: 0,
     };
 
@@ -188,8 +194,8 @@ export class AndroidControlledAudioOutput implements MediaDevice<
     const actions$: Observable<ControllerAction> = merge(
       this.controlledDevices$.pipe(
         map(
-          (devices) =>
-            ({ type: "deviceUpdated", devices }) satisfies ControllerAction,
+          (update) =>
+            ({ type: "deviceUpdated", update }) satisfies ControllerAction,
         ),
       ),
       this.selectDeviceCommand$.pipe(
@@ -208,7 +214,7 @@ export class AndroidControlledAudioOutput implements MediaDevice<
 
     const initialAction: ControllerAction = {
       type: "deviceUpdated",
-      devices: [],
+      update: [],
     };
 
     return this.scope.behavior(
@@ -217,10 +223,38 @@ export class AndroidControlledAudioOutput implements MediaDevice<
         scan((state, action): ControllerState => {
           switch (action.type) {
             case "deviceUpdated": {
+              const { update } = action;
+              if (!Array.isArray(update)) {
+                const { devices, activeDeviceId, rejectedDeviceId } = update;
+                const selectedDeviceId = devices.find(
+                  ({ id }) => id === activeDeviceId,
+                )?.id;
+                const requestRejected =
+                  rejectedDeviceId != null &&
+                  rejectedDeviceId === state.preferredDeviceId;
+                return {
+                  ...state,
+                  devices,
+                  selectedDeviceId,
+                  automaticSelection: false,
+                  preferredDeviceId: requestRejected
+                    ? selectedDeviceId
+                    : devices.some(({ id }) => id === state.preferredDeviceId)
+                      ? state.preferredDeviceId
+                      : undefined,
+                  rejectedStartupDeviceId: requestRejected
+                    ? rejectedDeviceId
+                    : state.rejectedStartupDeviceId,
+                };
+              }
               const chosenDevice = this.chooseEffectiveSelection({
                 previousDevices: state.devices,
-                availableDevices: action.devices,
-                currentSelectedId: state.selectedDeviceId,
+                availableDevices: update.filter(
+                  ({ id }) => id !== state.rejectedStartupDeviceId,
+                ),
+                currentSelectedId: state.automaticSelection
+                  ? state.selectedDeviceId
+                  : undefined,
                 preferredDeviceId: state.preferredDeviceId,
               });
               const selectionChanged =
@@ -229,7 +263,9 @@ export class AndroidControlledAudioOutput implements MediaDevice<
 
               return {
                 ...state,
-                devices: action.devices,
+                devices: update,
+                automaticSelection: true,
+                rejectedStartupDeviceId: undefined,
                 selectedDeviceId: chosenDevice,
                 hostNotificationSeq: selectionChanged
                   ? state.hostNotificationSeq + 1
@@ -237,6 +273,11 @@ export class AndroidControlledAudioOutput implements MediaDevice<
               };
             }
             case "selectDevice": {
+              if (
+                !state.automaticSelection &&
+                !state.devices.some(({ id }) => id === action.deviceId)
+              )
+                return state;
               const chosenDevice = this.chooseEffectiveSelection({
                 previousDevices: state.devices,
                 availableDevices: state.devices,
@@ -250,6 +291,7 @@ export class AndroidControlledAudioOutput implements MediaDevice<
               return {
                 ...state,
                 preferredDeviceId: action.deviceId,
+                rejectedStartupDeviceId: undefined,
                 selectedDeviceId: chosenDevice,
                 hostNotificationSeq: selectionChanged
                   ? state.hostNotificationSeq + 1

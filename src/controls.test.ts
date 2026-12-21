@@ -35,6 +35,20 @@ test("notifies an already registered host only once after playback starts", asyn
   expect(onPlaybackStarted).toHaveBeenCalledExactlyOnceWith();
 });
 
+test("does not mistake a local sound for remote audio playout", async () => {
+  const { setPlaybackStarted, setRemoteAudioPlaybackStarted } =
+    await import("./controls");
+  setPlaybackStarted();
+
+  const onRemotePlayback = vi.fn();
+  window.controls.onRemoteAudioPlaybackStarted = onRemotePlayback;
+  expect(onRemotePlayback).not.toHaveBeenCalled();
+
+  setRemoteAudioPlaybackStarted();
+  setRemoteAudioPlaybackStarted();
+  expect(onRemotePlayback).toHaveBeenCalledExactlyOnceWith();
+});
+
 test("only forwards call feedback when the host supports it", async () => {
   const { notifyCallFeedback } = await import("./controls");
   expect(notifyCallFeedback("timeout")).toBe(false);

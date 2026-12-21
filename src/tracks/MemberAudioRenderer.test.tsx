@@ -6,7 +6,12 @@ Please see LICENSE in the repository root for full details.
 */
 
 import { type Behavior, type RemoteRTCMember } from "@element-hq/matrixrtc-sdk";
-import { act, render, type RenderResult } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  type RenderResult,
+} from "@testing-library/react";
 import { BehaviorSubject } from "rxjs";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
@@ -98,6 +103,22 @@ test("starts playing once the member's tracks arrive", () => {
   act(() => tracks$.next([microphone]));
   expect(queryAllByTestId("audio")).toHaveLength(1);
   expect(microphone.attach).toHaveBeenCalledTimes(1);
+});
+
+test("notifies the routing host only when a remote audio element plays", () => {
+  const onRemotePlayback = vi.fn();
+  window.controls.onRemoteAudioPlaybackStarted = onRemotePlayback;
+  try {
+    const microphone = mockAudioTrack({ id: "mic" });
+    const { getByTestId } = renderMembers([
+      { id: "alice", tracks$: new BehaviorSubject<MockTracks>([microphone]) },
+    ]);
+    expect(onRemotePlayback).not.toHaveBeenCalled();
+    fireEvent.playing(getByTestId("audio"));
+    expect(onRemotePlayback).toHaveBeenCalledExactlyOnceWith();
+  } finally {
+    window.controls.onRemoteAudioPlaybackStarted = undefined;
+  }
 });
 
 test("disconnects the old audio element before detaching a replaced microphone", () => {

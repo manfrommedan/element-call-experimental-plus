@@ -18,7 +18,7 @@ import {
   switchMap,
 } from "rxjs";
 
-import { availableOutputDevices$ as controlledAvailableOutputDevices$ } from "../controls";
+import { androidAudioDevices$ } from "../controls";
 import { platform } from "../Platform";
 import {
   alwaysShowIphoneEarpiece as alwaysShowIphoneEarpieceSetting,
@@ -395,7 +395,7 @@ export class MediaDevices {
   > = this.audioOutputOptions.controlledAudioDevices
     ? platform == "android"
       ? new AndroidControlledAudioOutput(
-          controlledAvailableOutputDevices$,
+          androidAudioDevices$,
           this.scope,
           this.audioOutputOptions.callIntent,
           window.controls,
