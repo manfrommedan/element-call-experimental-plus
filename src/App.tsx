@@ -29,7 +29,7 @@ import {
 import { AppBar } from "./AppBar";
 import { LoginPage } from "./auth/LoginPage";
 import { RegisterPage } from "./auth/RegisterPage";
-import { type ClientLoader, ClientProvider } from "./ClientContext";
+import { ClientProvider } from "./ClientContext";
 import { ErrorPage, LoadingPage } from "./FullScreenView";
 import { HomePage } from "./home/HomePage";
 import {
@@ -39,6 +39,7 @@ import {
 } from "./HostBridge";
 import { Initializer } from "./initializer";
 import { LeaveToHomeProvider } from "./LeaveToHomeContext";
+import { loadStandaloneClient } from "./loadStandaloneClient";
 import { MediaDevicesContext } from "./MediaDevicesContext";
 import { RoomPage } from "./room/RoomPage";
 import { VideoEffectsPreview } from "./room/VideoEffectsPreview";
@@ -57,20 +58,6 @@ import { i18n } from "./utils/i18n";
 import { type WidgetHelpers } from "./widget";
 
 const SentryRoute = Sentry.withSentryReactRouterV7Routing(Route);
-
-// Element Call's own session, for when no host supplies a client.
-// - Passed in here, not imported by ClientProvider: this module is only in the
-//   app builds, so the client setup and the store worker behind it stay out of
-//   the component package (see the `loadClient` prop).
-// - Imported on demand, as it was before, so that a widget, which gets its
-//   client from the host, never downloads it.
-// - Module-level, so that the provider's effect sees one stable loader.
-// - None in the embedded package, which only runs as a widget: the constant
-//   condition lets its build drop the client setup and the store worker.
-export const loadStandaloneClient: ClientLoader | undefined =
-  import.meta.env.VITE_PACKAGE === "embedded"
-    ? undefined
-    : async (...args) => (await import("./utils/spa")).initSPA(...args);
 
 interface SimpleProviderProps {
   children: JSX.Element;

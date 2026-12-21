@@ -179,6 +179,34 @@ describe("MuteState", () => {
     expect(syncingValues.at(-1)).toBe(false);
   });
 
+  test("clears syncing after a rejected request and allows a retry", async () => {
+    const available$ = new BehaviorSubject(aCamera);
+    const muteState = new MuteState(
+      testScope,
+      aDevice(available$),
+      false,
+      constant(false),
+    );
+    const handler = vi
+      .fn<(desired: boolean) => Promise<boolean>>()
+      .mockRejectedValueOnce(new Error("Camera could not start"))
+      .mockResolvedValueOnce(true);
+    muteState.setHandler(handler);
+
+    muteState.setEnabled$.value!(true);
+    await flushPromises();
+
+    expect(muteState.enabled$.value).toBe(false);
+    expect(muteState.syncing$.value).toBe(false);
+
+    muteState.setEnabled$.value!(true);
+    await flushPromises();
+
+    expect(handler).toHaveBeenCalledTimes(2);
+    expect(muteState.enabled$.value).toBe(true);
+    expect(muteState.syncing$.value).toBe(false);
+  });
+
   // The bug from issue #4403: we join a call without a lobby, and the browser
   // tells us about the camera only after the call has started.
   // 1. Start with no camera, with the camera set to be on by default.

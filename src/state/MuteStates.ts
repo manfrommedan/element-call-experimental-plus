@@ -183,6 +183,7 @@ export class MuteState<Label, Selected> {
                 sync().catch((err) => {
                   // TODO: better error handling
                   logger.error("MuteState: handler error", err);
+                  syncing$.next(false);
                 });
               }
             }
@@ -193,6 +194,7 @@ export class MuteState<Label, Selected> {
             sync().catch((err) => {
               // TODO: better error handling
               logger.error("MuteState: handler error", err);
+              syncing$.next(false);
             });
           };
 

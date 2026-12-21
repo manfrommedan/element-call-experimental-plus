@@ -18,7 +18,7 @@ afterEach(() => {
 
 test("the app restores its own session", async () => {
   vi.stubEnv("VITE_PACKAGE", "full");
-  const { loadStandaloneClient } = await import("./App");
+  const { loadStandaloneClient } = await import("./loadStandaloneClient");
   const loadSession = vi.fn();
   const clearSession = vi.fn();
   initSPA.mockResolvedValue(null);
@@ -31,7 +31,7 @@ test("the app restores its own session", async () => {
 
 test("the embedded package has no session of its own", async () => {
   vi.stubEnv("VITE_PACKAGE", "embedded");
-  const { loadStandaloneClient } = await import("./App");
+  const { loadStandaloneClient } = await import("./loadStandaloneClient");
 
   expect(loadStandaloneClient).toBeUndefined();
 });

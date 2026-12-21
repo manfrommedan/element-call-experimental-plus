@@ -231,20 +231,25 @@ export class AndroidControlledAudioOutput implements MediaDevice<
                 )?.id;
                 const requestRejected =
                   rejectedDeviceId != null &&
-                  rejectedDeviceId === state.preferredDeviceId;
+                  rejectedDeviceId === state.preferredDeviceId &&
+                  rejectedDeviceId !== activeDeviceId;
                 return {
                   ...state,
                   devices,
                   selectedDeviceId,
                   automaticSelection: false,
-                  preferredDeviceId: requestRejected
-                    ? selectedDeviceId
-                    : devices.some(({ id }) => id === state.preferredDeviceId)
-                      ? state.preferredDeviceId
-                      : undefined,
+                  preferredDeviceId:
+                    requestRejected ||
+                    activeDeviceId === state.rejectedStartupDeviceId
+                      ? selectedDeviceId
+                      : devices.some(({ id }) => id === state.preferredDeviceId)
+                        ? state.preferredDeviceId
+                        : undefined,
                   rejectedStartupDeviceId: requestRejected
                     ? rejectedDeviceId
-                    : state.rejectedStartupDeviceId,
+                    : activeDeviceId === state.rejectedStartupDeviceId
+                      ? undefined
+                      : state.rejectedStartupDeviceId,
                 };
               }
               const chosenDevice = this.chooseEffectiveSelection({
@@ -308,7 +313,10 @@ export class AndroidControlledAudioOutput implements MediaDevice<
                 );
                 return state;
               }
-              if (state.selectedDeviceId === action.deviceId) return state;
+              if (state.selectedDeviceId === action.deviceId)
+                return state.rejectedStartupDeviceId === action.deviceId
+                  ? { ...state, rejectedStartupDeviceId: undefined }
+                  : state;
               this.logger.info(
                 `Host reports the route is ${action.deviceId}, was ${state.selectedDeviceId}`,
               );
@@ -318,6 +326,10 @@ export class AndroidControlledAudioOutput implements MediaDevice<
                 ...state,
                 preferredDeviceId: action.deviceId,
                 selectedDeviceId: action.deviceId,
+                rejectedStartupDeviceId:
+                  state.rejectedStartupDeviceId === action.deviceId
+                    ? undefined
+                    : state.rejectedStartupDeviceId,
               };
             }
           }

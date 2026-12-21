@@ -206,6 +206,44 @@ it.each([SPEAKER_DEVICE.id, null])(
   },
 );
 
+it.each(["snapshot", "route event"] as const)(
+  "keeps a rejected headset at handover after confirmation by %s",
+  (confirmation) => {
+    const updates$ = new Subject<AndroidAudioDevices>();
+    const output = new AndroidControlledAudioOutput(
+      updates$,
+      testScope,
+      RTC_CALL_INTENT_VIDEO,
+      mockControls,
+    );
+    updates$.next({
+      devices: BT_HEADSET_BASE_DEVICE_LIST,
+      activeDeviceId: SPEAKER_DEVICE.id,
+    });
+    output.select(BT_HEADSET_DEVICE.id);
+    updates$.next({
+      devices: BT_HEADSET_BASE_DEVICE_LIST,
+      activeDeviceId: SPEAKER_DEVICE.id,
+      rejectedDeviceId: BT_HEADSET_DEVICE.id,
+    });
+
+    if (confirmation === "snapshot") {
+      updates$.next({
+        devices: BT_HEADSET_BASE_DEVICE_LIST,
+        activeDeviceId: BT_HEADSET_DEVICE.id,
+      });
+    } else {
+      outputDevice$.next(BT_HEADSET_DEVICE.id);
+    }
+    updates$.next(BT_HEADSET_BASE_DEVICE_LIST);
+
+    expect(output.selected$.value?.id).toBe(BT_HEADSET_DEVICE.id);
+    expect(mockControls.onAudioDeviceSelect).toHaveBeenCalledExactlyOnceWith(
+      BT_HEADSET_DEVICE.id,
+    );
+  },
+);
+
 describe("Default selection", () => {
   it("Default to speaker for video calls", async () => {
     const controlledAudioOutput = new AndroidControlledAudioOutput(
